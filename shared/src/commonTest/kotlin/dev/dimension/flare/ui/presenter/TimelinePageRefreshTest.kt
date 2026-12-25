@@ -5,6 +5,9 @@ import app.cash.molecule.RecompositionMode
 import app.cash.molecule.moleculeFlow
 import dev.dimension.flare.RobolectricTest
 import dev.dimension.flare.common.PagingState
+import dev.dimension.flare.data.model.GalleryContentDisplay
+import dev.dimension.flare.data.model.TimelineDisplayMode
+import dev.dimension.flare.data.model.appearance.TimelineAppearance
 import dev.dimension.flare.model.AccountType
 import dev.dimension.flare.model.MicroBlogKey
 import dev.dimension.flare.ui.model.ClickEvent
@@ -15,6 +18,7 @@ import dev.dimension.flare.ui.presenter.home.TimelineState
 import dev.dimension.flare.ui.render.toUi
 import dev.dimension.flare.ui.render.toUiPlainText
 import dev.dimension.flare.ui.route.DeeplinkRoute
+import dev.dimension.flare.ui.route.TimelinePageDisplay
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -23,11 +27,62 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TimelinePageRefreshTest : RobolectricTest() {
+    @Test
+    fun allowsGalleryModeAndAppearanceRespectPageDisplay() {
+        val listPage =
+            DeeplinkRoute.Timeline.Page(
+                accountType = AccountType.Guest,
+                pluginId = "example",
+                platformId = "example",
+                packageHash = "hash",
+                pageId = "tag",
+                title = UiText.Raw("Sci-Fi"),
+            )
+        val gridPage = listPage.copy(display = TimelinePageDisplay.Grid)
+
+        assertFalse(TimelinePagePresenter.allowsGalleryMode(listPage))
+        assertTrue(TimelinePagePresenter.allowsGalleryMode(gridPage))
+
+        val globalGallery =
+            TimelineAppearance(
+                timelineDisplayMode = TimelineDisplayMode.Gallery,
+                galleryContentDisplay = GalleryContentDisplay.Show,
+                showMedia = false,
+                expandContentWarning = true,
+                lineLimit = 6,
+            )
+        val listResolved = TimelinePagePresenter.appearance(globalGallery, listPage)
+        assertEquals(TimelineDisplayMode.Gallery, listResolved.timelineDisplayMode)
+        assertEquals(Int.MAX_VALUE, listResolved.lineLimit)
+
+        val globalPlain =
+            TimelineAppearance(
+                timelineDisplayMode = TimelineDisplayMode.Plain,
+                galleryContentDisplay = GalleryContentDisplay.Show,
+                showMedia = false,
+                expandContentWarning = true,
+                lineLimit = 6,
+            )
+        val gridResolved = TimelinePagePresenter.appearance(globalPlain, gridPage)
+        assertEquals(TimelineDisplayMode.Gallery, gridResolved.timelineDisplayMode)
+        assertEquals(Int.MAX_VALUE, gridResolved.lineLimit)
+        assertEquals(GalleryContentDisplay.Show, gridResolved.galleryContentDisplay)
+        assertEquals(false, gridResolved.showMedia)
+        assertEquals(true, gridResolved.expandContentWarning)
+
+        val globalCard = globalPlain.copy(timelineDisplayMode = TimelineDisplayMode.Card)
+        val listUnderCard = TimelinePagePresenter.appearance(globalCard, listPage)
+        assertEquals(TimelineDisplayMode.Card, listUnderCard.timelineDisplayMode)
+        assertEquals(Int.MAX_VALUE, listUnderCard.lineLimit)
+    }
+
     @Test
     fun onlyPreviewsForTheCurrentReplyPageAreClearedFromItsAnchor() {
         val key = MicroBlogKey("comment", "example.org")

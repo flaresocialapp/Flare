@@ -18,6 +18,7 @@ import dev.dimension.flare.data.datasource.microblog.capabilities
 import dev.dimension.flare.data.datasource.microblog.paging.PagingRequest
 import dev.dimension.flare.data.datasource.microblog.paging.PagingResult
 import dev.dimension.flare.data.datasource.microblog.paging.RemoteLoader
+import dev.dimension.flare.data.model.TimelineDisplayMode
 import dev.dimension.flare.data.model.appearance.TimelineAppearance
 import dev.dimension.flare.data.repository.AccountRepository
 import dev.dimension.flare.data.repository.accountServiceFlow
@@ -30,6 +31,7 @@ import dev.dimension.flare.ui.presenter.home.TimelinePresenter
 import dev.dimension.flare.ui.presenter.home.TimelinePresenterOptions
 import dev.dimension.flare.ui.presenter.home.TimelineState
 import dev.dimension.flare.ui.route.DeeplinkRoute
+import dev.dimension.flare.ui.route.TimelinePageDisplay
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -103,7 +105,24 @@ public class TimelinePagePresenter(
     }
 
     public companion object {
-        public fun appearance(base: TimelineAppearance): TimelineAppearance = base.copy(lineLimit = Int.MAX_VALUE)
+        public fun allowsGalleryMode(page: DeeplinkRoute.Timeline.Page): Boolean = page.display == TimelinePageDisplay.Grid
+
+        public fun appearance(
+            base: TimelineAppearance,
+            page: DeeplinkRoute.Timeline.Page,
+        ): TimelineAppearance =
+            when (page.display) {
+                TimelinePageDisplay.List -> {
+                    base.copy(lineLimit = Int.MAX_VALUE)
+                }
+
+                TimelinePageDisplay.Grid -> {
+                    base.copy(
+                        timelineDisplayMode = TimelineDisplayMode.Gallery,
+                        lineLimit = Int.MAX_VALUE,
+                    )
+                }
+            }
     }
 
     public interface State : TimelineItemPresenter.State {

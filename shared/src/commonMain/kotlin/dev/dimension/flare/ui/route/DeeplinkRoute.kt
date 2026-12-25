@@ -18,6 +18,12 @@ import kotlin.uuid.Uuid
 public const val APPSCHEMA: String = "flare"
 
 @Serializable
+public enum class TimelinePageDisplay {
+    List,
+    Grid,
+}
+
+@Serializable
 public sealed class DeeplinkRoute {
     @Serializable
     public data object Login : DeeplinkRoute()
@@ -41,6 +47,7 @@ public sealed class DeeplinkRoute {
             val title: UiText,
             val parameters: Map<String, String> = emptyMap(),
             val detailStatusKey: MicroBlogKey? = null,
+            val display: TimelinePageDisplay = TimelinePageDisplay.List,
         ) : Timeline()
 
         @Serializable
