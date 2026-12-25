@@ -2156,6 +2156,285 @@ final class MangaReaderAndDetailTests: XCTestCase {
         )
     }
 
+    func testIOSEditorialHeroMetadataCoverlessActionsAndExpandedInlineTags() async throws {
+        let mangaKey = MicroBlogKey(id: "manga-hero-1", host: "manga.example")
+        let accountType = AccountType.GuestPlugin(platformId: "manga-plat", host: "manga.example")
+
+        let sparseDetail = UiMangaDetail(
+            pluginId: "dev.example.manga",
+            platformId: "manga-plat",
+            mangaKey: mangaKey,
+            accountType: accountType,
+            title: "Coverless Chronicle",
+            altTitles: [],
+            cover: nil,
+            author: nil,
+            authors: [],
+            artists: [],
+            status: .ongoing,
+            content: makeRichSynopsis(["   "]),
+            url: "https://manga.example/series/1",
+            updatedAt: nil,
+            readingDirection: .rtl,
+            tagGroups: [],
+            chapterGroups: [],
+            isBookmarked: false,
+            bookmarkAction: ClickEventNoop.shared,
+            actions: [ActionMenu.Divider.shared],
+            sourceLanguages: ["en"]
+        )
+
+        let sparseHero = IOSMangaHeroHeaderView(
+            detail: sparseDetail,
+            primaryReadTarget: nil,
+            readChapterCount: 0,
+            totalChapterCount: 10,
+            onOpenCover: { _ in },
+            onOpenProfile: { _, _ in },
+            onOpenReader: { _, _ in }
+        )
+        let sparseText = try renderPDFText(sparseHero, width: 390, height: 300)
+        XCTAssertTrue(sparseText.contains("Coverless Chronicle"), sparseText)
+        XCTAssertTrue(
+            sparseText.contains(UiMangaStatus.ongoing.localizedLabel),
+            "Expected status label in sparse hero metadata: \(sparseText)"
+        )
+        XCTAssertFalse(
+            sparseText.contains("·"),
+            "Single metadata segment must not emit dangling separator: \(sparseText)"
+        )
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousKeyWindow?.makeKey()
+        }
+
+        var sparseFrame: CGRect?
+        let sparseHost = UIHostingController(
+            rootView: sparseHero.onPreferenceChange(MangaDetailPaneFramesPreferenceKey.self) {
+                sparseFrame = $0.heroCard
+            }
+        )
+        let sparseFittingSize = sparseHost.sizeThatFits(in: CGSize(width: 390, height: 600))
+        XCTAssertLessThan(
+            sparseFittingSize.height,
+            160,
+            "Coverless hero without actions must omit the 228pt cover container (got \(sparseFittingSize.height))"
+        )
+        window.rootViewController = sparseHost
+        window.makeKeyAndVisible()
+        try await eventually(window: window) { sparseFrame != nil }
+        let sparseMeasuredHeight = try XCTUnwrap(sparseFrame?.height)
+        XCTAssertEqual(
+            countSubviews(ofType: UIButton.self, in: sparseHost.view),
+            0,
+            "Coverless sparse hero with divider-only actions and ClickEventNoop bookmark must mount zero interactive buttons"
+        )
+
+        let progressTarget = PrimaryReadTarget(
+            chapterId: "ch-5",
+            chapterTitle: "Chapter 5",
+            initialPage: 2,
+            isContinue: true,
+            isSingleChapterWork: false
+        )
+        let richDetail = UiMangaDetail(
+            pluginId: sparseDetail.pluginId,
+            platformId: sparseDetail.platformId,
+            mangaKey: mangaKey,
+            accountType: accountType,
+            title: "Starlight Atlas",
+            altTitles: ["星光图集"],
+            cover: nil,
+            author: nil,
+            authors: ["Haruka Aoki"],
+            artists: [],
+            status: .ongoing,
+            content: makeRichSynopsis(["A lyrical voyage across flooded constellations."]),
+            url: "https://manga.example/series/2",
+            updatedAt: nil,
+            readingDirection: .rtl,
+            tagGroups: [
+                UiMangaTagGroup(
+                    id: "genre",
+                    title: UiTextRaw(string: "Genre"),
+                    tags: [
+                        UiMangaTag(name: "Fantasy", clickEvent: ClickEventNoop.shared),
+                        UiMangaTag(name: "Adventure", clickEvent: ClickEventNoop.shared),
+                    ]
+                ),
+                UiMangaTagGroup(
+                    id: "theme",
+                    title: UiTextRaw(string: "Theme"),
+                    tags: [
+                        UiMangaTag(name: "Steampunk", clickEvent: ClickEventNoop.shared),
+                        UiMangaTag(name: "Slice of Life", clickEvent: ClickEventNoop.shared),
+                    ]
+                ),
+            ],
+            chapterGroups: [],
+            isBookmarked: true,
+            bookmarkAction: ClickEventNoop.shared,
+            actions: [],
+            sourceLanguages: ["en"]
+        )
+
+        let progressHeroWithoutGlass = IOSMangaHeroHeaderView(
+            detail: UiMangaDetail(
+                pluginId: richDetail.pluginId,
+                platformId: richDetail.platformId,
+                mangaKey: mangaKey,
+                accountType: accountType,
+                title: richDetail.title,
+                altTitles: richDetail.altTitles,
+                cover: nil,
+                author: nil,
+                authors: richDetail.authors,
+                artists: [],
+                status: .ongoing,
+                content: richDetail.content,
+                url: richDetail.url,
+                updatedAt: nil,
+                readingDirection: .rtl,
+                tagGroups: richDetail.tagGroups,
+                chapterGroups: [],
+                isBookmarked: false,
+                bookmarkAction: ClickEventNoop.shared,
+                actions: [],
+                sourceLanguages: ["en"]
+            ),
+            primaryReadTarget: progressTarget,
+            readChapterCount: 4,
+            totalChapterCount: 12,
+            onOpenCover: { _ in },
+            onOpenProfile: { _, _ in },
+            onOpenReader: { _, _ in }
+        )
+        let progressText = try renderPDFText(progressHeroWithoutGlass, width: 390, height: 340)
+        let expectedProgress = try XCTUnwrap(
+            MangaDetailFormatting.readProgressSummary(readCount: 4, totalCount: 12)
+        )
+        XCTAssertTrue(progressText.contains("·"), "Expected middot separator in metadata: \(progressText)")
+        XCTAssertTrue(progressText.contains(expectedProgress), "Expected '\(expectedProgress)' in: \(progressText)")
+
+        // Host the bookmark-enabled hero (with Liquid Glass circular bookmark button) in a real UIWindow
+        var bookmarkHeroFrame: CGRect?
+        let bookmarkHost = UIHostingController(
+            rootView: IOSMangaHeroHeaderView(
+                detail: richDetail,
+                primaryReadTarget: progressTarget,
+                readChapterCount: 4,
+                totalChapterCount: 12,
+                onOpenCover: { _ in },
+                onOpenProfile: { _, _ in },
+                onOpenReader: { _, _ in }
+            )
+            .onPreferenceChange(MangaDetailPaneFramesPreferenceKey.self) {
+                bookmarkHeroFrame = $0.heroCard
+            }
+        )
+        window.rootViewController = bookmarkHost
+        try await eventually(window: window) { bookmarkHeroFrame != nil }
+        let bookmarkMeasuredHeight = try XCTUnwrap(bookmarkHeroFrame?.height)
+        XCTAssertGreaterThan(
+            bookmarkMeasuredHeight,
+            sparseMeasuredHeight + 40,
+            "Hero with Read CTA and circular bookmark row (\(bookmarkMeasuredHeight)) must be taller than sparse hero (\(sparseMeasuredHeight))"
+        )
+
+        // Hero with a real plugin action mounts Row 2 centered glass pill (increasing height);
+        // divider-only actions must NOT mount an empty pill
+        let pluginAction = ActionMenu.Item(
+            updateKey: "bm-hero",
+            icon: .bookmark,
+            text: nil,
+            count: UiNumber(value: 8),
+            color: .contentColor,
+            clickEvent: ClickEventNoop.shared,
+            actionFamily: .bookmark,
+            enabled: true
+        )
+        let pluginActionsDetail = UiMangaDetail(
+            pluginId: richDetail.pluginId,
+            platformId: richDetail.platformId,
+            mangaKey: mangaKey,
+            accountType: accountType,
+            title: richDetail.title,
+            altTitles: richDetail.altTitles,
+            cover: nil,
+            author: nil,
+            authors: richDetail.authors,
+            artists: [],
+            status: .ongoing,
+            content: richDetail.content,
+            url: richDetail.url,
+            updatedAt: nil,
+            readingDirection: .rtl,
+            tagGroups: [],
+            chapterGroups: [],
+            isBookmarked: false,
+            bookmarkAction: ClickEventNoop.shared,
+            actions: [ActionMenu.Divider.shared, pluginAction],
+            sourceLanguages: ["en"]
+        )
+        var pluginHeroFrame: CGRect?
+        let pluginHost = UIHostingController(
+            rootView: IOSMangaHeroHeaderView(
+                detail: pluginActionsDetail,
+                primaryReadTarget: progressTarget,
+                readChapterCount: 4,
+                totalChapterCount: 12,
+                onOpenCover: { _ in },
+                onOpenProfile: { _, _ in },
+                onOpenReader: { _, _ in }
+            )
+            .onPreferenceChange(MangaDetailPaneFramesPreferenceKey.self) {
+                pluginHeroFrame = $0.heroCard
+            }
+        )
+        window.rootViewController = pluginHost
+        try await eventually(window: window) { pluginHeroFrame != nil }
+        let pluginMeasuredHeight = try XCTUnwrap(pluginHeroFrame?.height)
+        XCTAssertGreaterThan(
+            pluginMeasuredHeight,
+            bookmarkMeasuredHeight + 24,
+            "Hero with visible plugin action must mount Row 2 centered glass pill (\(pluginMeasuredHeight) vs \(bookmarkMeasuredHeight))"
+        )
+
+        // Blank synopsis + empty tagGroups must render zero height
+        let blankSynopsisHost = UIHostingController(
+            rootView: IOSMangaEditorialSynopsisAndTagsView(detail: sparseDetail)
+        )
+        let blankSize = blankSynopsisHost.sizeThatFits(in: CGSize(width: 390, height: 600))
+        XCTAssertLessThanOrEqual(blankSize.height, 1.0)
+
+        // Expanded inline tags render directly without any tap
+        let expandedView = IOSMangaEditorialSynopsisAndTagsView(detail: richDetail)
+        let expandedText = try renderPDFText(expandedView, width: 390, height: 500)
+        for expected in ["Genre", "Fantasy", "Adventure", "Theme", "Steampunk", "Slice of Life"] {
+            XCTAssertTrue(
+                expandedText.contains(expected),
+                "Expected expanded inline tag text '\(expected)' without requiring a tap: \(expandedText)"
+            )
+        }
+
+        // Accessibility Dynamic Type stacks cleanly with all tags visible
+        let a11yExpanded = expandedView.environment(\.dynamicTypeSize, .accessibility3)
+        let a11yHost = UIHostingController(rootView: a11yExpanded)
+        let a11ySize = a11yHost.sizeThatFits(in: CGSize(width: 390, height: 1200))
+        XCTAssertGreaterThan(a11ySize.height, 40)
+        XCTAssertLessThan(a11ySize.height, 1100)
+        let a11yText = try renderPDFText(a11yExpanded, width: 390, height: max(a11ySize.height + 40, 600))
+        for expected in ["Genre", "Fantasy", "Theme", "Slice of Life"] {
+            XCTAssertTrue(a11yText.contains(expected), "Missing '\(expected)' at accessibility3: \(a11yText)")
+        }
+    }
+
     func testIOSReaderChapterSheetMoreMenuAndSpreadPageActions() async throws {
         let ch1 = UiMangaChapter(id: "ch-1", title: "Chapter 1: Dawn", subtitle: "Vol. 1", uploadedAt: nil, locked: false, url: "https://manga.example/ch/1")
         let ch2 = UiMangaChapter(id: "ch-2", title: "Chapter 2: Horizon", subtitle: "Vol. 1", uploadedAt: nil, locked: false, url: "https://manga.example/ch/2")
