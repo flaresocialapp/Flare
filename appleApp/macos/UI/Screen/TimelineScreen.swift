@@ -128,9 +128,10 @@ struct TimelinePageScreen: View {
         TimelinePagingView(
             data: presenter.state.listState,
             detailStatusKey: page.detailStatusKey,
-            key: presenter.key
+            key: presenter.key,
+            allowGalleryMode: TimelinePagePresenter.companion.allowsGalleryMode(page: page)
         )
-        .environment(\.timelineAppearance, TimelinePagePresenter.companion.appearance(base: timelineAppearance))
+        .environment(\.timelineAppearance, TimelinePagePresenter.companion.appearance(base: timelineAppearance, page: page))
         .navigationTitle(page.title.text)
         .refreshable { try? await presenter.state.refreshSuspend() }
         .toolbar {
