@@ -538,12 +538,14 @@ private fun TopMessageComponent(
                         runCatching {
                             MisskeyAchievement.valueOf(type.args.getOrNull(0).orEmpty())
                         }.getOrNull()?.let { achievement ->
-                            composeString(ComposeUiString.misskey_notification_item_achievement_earned,
+                            composeString(
+                                ComposeUiString.misskey_notification_item_achievement_earned,
                                 composeString(achievement.titleResId),
                                 composeString(achievement.descriptionResId),
                             )
                         }
-                            ?: composeString(ComposeUiString.misskey_notification_item_achievement_earned,
+                            ?: composeString(
+                                ComposeUiString.misskey_notification_item_achievement_earned,
                                 type.args.getOrNull(0).orEmpty(),
                                 "",
                             )
@@ -646,84 +648,317 @@ private fun TopMessageComponent(
 private val MisskeyAchievement.titleResId: ComposeUiString
     get() =
         when (this) {
-            MisskeyAchievement.NOTES1 -> ComposeUiString.misskey_achievement_notes1_title
-            MisskeyAchievement.NOTES10 -> ComposeUiString.misskey_achievement_notes10_title
-            MisskeyAchievement.NOTES100 -> ComposeUiString.misskey_achievement_notes100_title
-            MisskeyAchievement.NOTES500 -> ComposeUiString.misskey_achievement_notes500_title
-            MisskeyAchievement.NOTES1000 -> ComposeUiString.misskey_achievement_notes1000_title
-            MisskeyAchievement.NOTES5000 -> ComposeUiString.misskey_achievement_notes5000_title
-            MisskeyAchievement.NOTES10000 -> ComposeUiString.misskey_achievement_notes10000_title
-            MisskeyAchievement.NOTES20000 -> ComposeUiString.misskey_achievement_notes20000_title
-            MisskeyAchievement.NOTES30000 -> ComposeUiString.misskey_achievement_notes30000_title
-            MisskeyAchievement.NOTES40000 -> ComposeUiString.misskey_achievement_notes40000_title
-            MisskeyAchievement.NOTES50000 -> ComposeUiString.misskey_achievement_notes50000_title
-            MisskeyAchievement.NOTES60000 -> ComposeUiString.misskey_achievement_notes60000_title
-            MisskeyAchievement.NOTES70000 -> ComposeUiString.misskey_achievement_notes70000_title
-            MisskeyAchievement.NOTES80000 -> ComposeUiString.misskey_achievement_notes80000_title
-            MisskeyAchievement.NOTES90000 -> ComposeUiString.misskey_achievement_notes90000_title
-            MisskeyAchievement.NOTES100000 -> ComposeUiString.misskey_achievement_notes100000_title
-            MisskeyAchievement.LOGIN3 -> ComposeUiString.misskey_achievement_login3_title
-            MisskeyAchievement.LOGIN7 -> ComposeUiString.misskey_achievement_login7_title
-            MisskeyAchievement.LOGIN15 -> ComposeUiString.misskey_achievement_login15_title
-            MisskeyAchievement.LOGIN30 -> ComposeUiString.misskey_achievement_login30_title
-            MisskeyAchievement.LOGIN60 -> ComposeUiString.misskey_achievement_login60_title
-            MisskeyAchievement.LOGIN100 -> ComposeUiString.misskey_achievement_login100_title
-            MisskeyAchievement.LOGIN200 -> ComposeUiString.misskey_achievement_login200_title
-            MisskeyAchievement.LOGIN300 -> ComposeUiString.misskey_achievement_login300_title
-            MisskeyAchievement.LOGIN400 -> ComposeUiString.misskey_achievement_login400_title
-            MisskeyAchievement.LOGIN500 -> ComposeUiString.misskey_achievement_login500_title
-            MisskeyAchievement.LOGIN600 -> ComposeUiString.misskey_achievement_login600_title
-            MisskeyAchievement.LOGIN700 -> ComposeUiString.misskey_achievement_login700_title
-            MisskeyAchievement.LOGIN800 -> ComposeUiString.misskey_achievement_login800_title
-            MisskeyAchievement.LOGIN900 -> ComposeUiString.misskey_achievement_login900_title
-            MisskeyAchievement.LOGIN1000 -> ComposeUiString.misskey_achievement_login1000_title
-            MisskeyAchievement.NOTE_CLIPPED1 -> ComposeUiString.misskey_achievement_note_clipped1_title
-            MisskeyAchievement.NOTE_FAVORITED1 -> ComposeUiString.misskey_achievement_note_favorited1_title
-            MisskeyAchievement.MY_NOTE_FAVORITED1 -> ComposeUiString.misskey_achievement_my_note_favorited1_title
-            MisskeyAchievement.PROFILE_FILLED -> ComposeUiString.misskey_achievement_profile_filled_title
-            MisskeyAchievement.MARKED_AS_CAT -> ComposeUiString.misskey_achievement_marked_as_cat_title
-            MisskeyAchievement.FOLLOWING1 -> ComposeUiString.misskey_achievement_following1_title
-            MisskeyAchievement.FOLLOWING10 -> ComposeUiString.misskey_achievement_following10_title
-            MisskeyAchievement.FOLLOWING50 -> ComposeUiString.misskey_achievement_following50_title
-            MisskeyAchievement.FOLLOWING100 -> ComposeUiString.misskey_achievement_following100_title
-            MisskeyAchievement.FOLLOWING300 -> ComposeUiString.misskey_achievement_following300_title
-            MisskeyAchievement.FOLLOWERS1 -> ComposeUiString.misskey_achievement_followers1_title
-            MisskeyAchievement.FOLLOWERS10 -> ComposeUiString.misskey_achievement_followers10_title
-            MisskeyAchievement.FOLLOWERS50 -> ComposeUiString.misskey_achievement_followers50_title
-            MisskeyAchievement.FOLLOWERS100 -> ComposeUiString.misskey_achievement_followers100_title
-            MisskeyAchievement.FOLLOWERS300 -> ComposeUiString.misskey_achievement_followers300_title
-            MisskeyAchievement.FOLLOWERS500 -> ComposeUiString.misskey_achievement_followers500_title
-            MisskeyAchievement.FOLLOWERS1000 -> ComposeUiString.misskey_achievement_followers1000_title
-            MisskeyAchievement.COLLECT_ACHIEVEMENTS30 -> ComposeUiString.misskey_achievement_collect_achievements30_title
-            MisskeyAchievement.VIEW_ACHIEVEMENTS3MIN -> ComposeUiString.misskey_achievement_view_achievements3min_title
-            MisskeyAchievement.I_LOVE_MISSKEY -> ComposeUiString.misskey_achievement_i_love_misskey_title
-            MisskeyAchievement.FOUND_TREASURE -> ComposeUiString.misskey_achievement_found_treasure_title
-            MisskeyAchievement.CLIENT30MIN -> ComposeUiString.misskey_achievement_client30min_title
-            MisskeyAchievement.CLIENT60MIN -> ComposeUiString.misskey_achievement_client60min_title
-            MisskeyAchievement.NOTE_DELETED_WITHIN1MIN -> ComposeUiString.misskey_achievement_note_deleted_within1min_title
-            MisskeyAchievement.POSTED_AT_LATE_NIGHT -> ComposeUiString.misskey_achievement_posted_at_late_night_title
-            MisskeyAchievement.POSTED_AT_0MIN0SEC -> ComposeUiString.misskey_achievement_posted_at_0min0sec_title
-            MisskeyAchievement.SELF_QUOTE -> ComposeUiString.misskey_achievement_self_quote_title
-            MisskeyAchievement.HTL20NPM -> ComposeUiString.misskey_achievement_htl20npm_title
-            MisskeyAchievement.VIEW_INSTANCE_CHART -> ComposeUiString.misskey_achievement_view_instance_chart_title
-            MisskeyAchievement.OUTPUT_HELLO_WORLD_ON_SCRATCHPAD -> ComposeUiString.misskey_achievement_output_hello_world_on_scratchpad_title
-            MisskeyAchievement.OPEN3WINDOWS -> ComposeUiString.misskey_achievement_open3windows_title
-            MisskeyAchievement.DRIVE_FOLDER_CIRCULAR_REFERENCE -> ComposeUiString.misskey_achievement_drive_folder_circular_reference_title
-            MisskeyAchievement.REACT_WITHOUT_READ -> ComposeUiString.misskey_achievement_react_without_read_title
-            MisskeyAchievement.CLICKED_CLICK_HERE -> ComposeUiString.misskey_achievement_clicked_click_here_title
-            MisskeyAchievement.JUST_PLAIN_LUCKY -> ComposeUiString.misskey_achievement_just_plain_lucky_title
-            MisskeyAchievement.SET_NAME_TO_SYUILO -> ComposeUiString.misskey_achievement_set_name_to_syuilo_title
-            MisskeyAchievement.PASSED_SINCE_ACCOUNT_CREATED1 -> ComposeUiString.misskey_achievement_passed_since_account_created1_title
-            MisskeyAchievement.PASSED_SINCE_ACCOUNT_CREATED2 -> ComposeUiString.misskey_achievement_passed_since_account_created2_title
-            MisskeyAchievement.PASSED_SINCE_ACCOUNT_CREATED3 -> ComposeUiString.misskey_achievement_passed_since_account_created3_title
-            MisskeyAchievement.LOGGED_IN_ON_BIRTHDAY -> ComposeUiString.misskey_achievement_logged_in_on_birthday_title
-            MisskeyAchievement.LOGGED_IN_ON_NEW_YEARS_DAY -> ComposeUiString.misskey_achievement_logged_in_on_new_years_day_title
-            MisskeyAchievement.COOKIE_CLICKED -> ComposeUiString.misskey_achievement_cookie_clicked_title
-            MisskeyAchievement.BRAIN_DIVER -> ComposeUiString.misskey_achievement_brain_diver_title
-            MisskeyAchievement.SMASH_TEST_NOTIFICATION_BUTTON -> ComposeUiString.misskey_achievement_smash_test_notification_button_title
-            MisskeyAchievement.TUTORIAL_COMPLETED -> ComposeUiString.misskey_achievement_tutorial_completed_title
-            MisskeyAchievement.BUBBLE_GAME_EXPLODING_HEAD -> ComposeUiString.misskey_achievement_bubble_game_exploding_head_title
-            MisskeyAchievement.BUBBLE_GAME_DOUBLE_EXPLODING_HEAD -> ComposeUiString.misskey_achievement_bubble_game_double_exploding_head_title
+            MisskeyAchievement.NOTES1 -> {
+                ComposeUiString.misskey_achievement_notes1_title
+            }
+
+            MisskeyAchievement.NOTES10 -> {
+                ComposeUiString.misskey_achievement_notes10_title
+            }
+
+            MisskeyAchievement.NOTES100 -> {
+                ComposeUiString.misskey_achievement_notes100_title
+            }
+
+            MisskeyAchievement.NOTES500 -> {
+                ComposeUiString.misskey_achievement_notes500_title
+            }
+
+            MisskeyAchievement.NOTES1000 -> {
+                ComposeUiString.misskey_achievement_notes1000_title
+            }
+
+            MisskeyAchievement.NOTES5000 -> {
+                ComposeUiString.misskey_achievement_notes5000_title
+            }
+
+            MisskeyAchievement.NOTES10000 -> {
+                ComposeUiString.misskey_achievement_notes10000_title
+            }
+
+            MisskeyAchievement.NOTES20000 -> {
+                ComposeUiString.misskey_achievement_notes20000_title
+            }
+
+            MisskeyAchievement.NOTES30000 -> {
+                ComposeUiString.misskey_achievement_notes30000_title
+            }
+
+            MisskeyAchievement.NOTES40000 -> {
+                ComposeUiString.misskey_achievement_notes40000_title
+            }
+
+            MisskeyAchievement.NOTES50000 -> {
+                ComposeUiString.misskey_achievement_notes50000_title
+            }
+
+            MisskeyAchievement.NOTES60000 -> {
+                ComposeUiString.misskey_achievement_notes60000_title
+            }
+
+            MisskeyAchievement.NOTES70000 -> {
+                ComposeUiString.misskey_achievement_notes70000_title
+            }
+
+            MisskeyAchievement.NOTES80000 -> {
+                ComposeUiString.misskey_achievement_notes80000_title
+            }
+
+            MisskeyAchievement.NOTES90000 -> {
+                ComposeUiString.misskey_achievement_notes90000_title
+            }
+
+            MisskeyAchievement.NOTES100000 -> {
+                ComposeUiString.misskey_achievement_notes100000_title
+            }
+
+            MisskeyAchievement.LOGIN3 -> {
+                ComposeUiString.misskey_achievement_login3_title
+            }
+
+            MisskeyAchievement.LOGIN7 -> {
+                ComposeUiString.misskey_achievement_login7_title
+            }
+
+            MisskeyAchievement.LOGIN15 -> {
+                ComposeUiString.misskey_achievement_login15_title
+            }
+
+            MisskeyAchievement.LOGIN30 -> {
+                ComposeUiString.misskey_achievement_login30_title
+            }
+
+            MisskeyAchievement.LOGIN60 -> {
+                ComposeUiString.misskey_achievement_login60_title
+            }
+
+            MisskeyAchievement.LOGIN100 -> {
+                ComposeUiString.misskey_achievement_login100_title
+            }
+
+            MisskeyAchievement.LOGIN200 -> {
+                ComposeUiString.misskey_achievement_login200_title
+            }
+
+            MisskeyAchievement.LOGIN300 -> {
+                ComposeUiString.misskey_achievement_login300_title
+            }
+
+            MisskeyAchievement.LOGIN400 -> {
+                ComposeUiString.misskey_achievement_login400_title
+            }
+
+            MisskeyAchievement.LOGIN500 -> {
+                ComposeUiString.misskey_achievement_login500_title
+            }
+
+            MisskeyAchievement.LOGIN600 -> {
+                ComposeUiString.misskey_achievement_login600_title
+            }
+
+            MisskeyAchievement.LOGIN700 -> {
+                ComposeUiString.misskey_achievement_login700_title
+            }
+
+            MisskeyAchievement.LOGIN800 -> {
+                ComposeUiString.misskey_achievement_login800_title
+            }
+
+            MisskeyAchievement.LOGIN900 -> {
+                ComposeUiString.misskey_achievement_login900_title
+            }
+
+            MisskeyAchievement.LOGIN1000 -> {
+                ComposeUiString.misskey_achievement_login1000_title
+            }
+
+            MisskeyAchievement.NOTE_CLIPPED1 -> {
+                ComposeUiString.misskey_achievement_note_clipped1_title
+            }
+
+            MisskeyAchievement.NOTE_FAVORITED1 -> {
+                ComposeUiString.misskey_achievement_note_favorited1_title
+            }
+
+            MisskeyAchievement.MY_NOTE_FAVORITED1 -> {
+                ComposeUiString.misskey_achievement_my_note_favorited1_title
+            }
+
+            MisskeyAchievement.PROFILE_FILLED -> {
+                ComposeUiString.misskey_achievement_profile_filled_title
+            }
+
+            MisskeyAchievement.MARKED_AS_CAT -> {
+                ComposeUiString.misskey_achievement_marked_as_cat_title
+            }
+
+            MisskeyAchievement.FOLLOWING1 -> {
+                ComposeUiString.misskey_achievement_following1_title
+            }
+
+            MisskeyAchievement.FOLLOWING10 -> {
+                ComposeUiString.misskey_achievement_following10_title
+            }
+
+            MisskeyAchievement.FOLLOWING50 -> {
+                ComposeUiString.misskey_achievement_following50_title
+            }
+
+            MisskeyAchievement.FOLLOWING100 -> {
+                ComposeUiString.misskey_achievement_following100_title
+            }
+
+            MisskeyAchievement.FOLLOWING300 -> {
+                ComposeUiString.misskey_achievement_following300_title
+            }
+
+            MisskeyAchievement.FOLLOWERS1 -> {
+                ComposeUiString.misskey_achievement_followers1_title
+            }
+
+            MisskeyAchievement.FOLLOWERS10 -> {
+                ComposeUiString.misskey_achievement_followers10_title
+            }
+
+            MisskeyAchievement.FOLLOWERS50 -> {
+                ComposeUiString.misskey_achievement_followers50_title
+            }
+
+            MisskeyAchievement.FOLLOWERS100 -> {
+                ComposeUiString.misskey_achievement_followers100_title
+            }
+
+            MisskeyAchievement.FOLLOWERS300 -> {
+                ComposeUiString.misskey_achievement_followers300_title
+            }
+
+            MisskeyAchievement.FOLLOWERS500 -> {
+                ComposeUiString.misskey_achievement_followers500_title
+            }
+
+            MisskeyAchievement.FOLLOWERS1000 -> {
+                ComposeUiString.misskey_achievement_followers1000_title
+            }
+
+            MisskeyAchievement.COLLECT_ACHIEVEMENTS30 -> {
+                ComposeUiString.misskey_achievement_collect_achievements30_title
+            }
+
+            MisskeyAchievement.VIEW_ACHIEVEMENTS3MIN -> {
+                ComposeUiString.misskey_achievement_view_achievements3min_title
+            }
+
+            MisskeyAchievement.I_LOVE_MISSKEY -> {
+                ComposeUiString.misskey_achievement_i_love_misskey_title
+            }
+
+            MisskeyAchievement.FOUND_TREASURE -> {
+                ComposeUiString.misskey_achievement_found_treasure_title
+            }
+
+            MisskeyAchievement.CLIENT30MIN -> {
+                ComposeUiString.misskey_achievement_client30min_title
+            }
+
+            MisskeyAchievement.CLIENT60MIN -> {
+                ComposeUiString.misskey_achievement_client60min_title
+            }
+
+            MisskeyAchievement.NOTE_DELETED_WITHIN1MIN -> {
+                ComposeUiString.misskey_achievement_note_deleted_within1min_title
+            }
+
+            MisskeyAchievement.POSTED_AT_LATE_NIGHT -> {
+                ComposeUiString.misskey_achievement_posted_at_late_night_title
+            }
+
+            MisskeyAchievement.POSTED_AT_0MIN0SEC -> {
+                ComposeUiString.misskey_achievement_posted_at_0min0sec_title
+            }
+
+            MisskeyAchievement.SELF_QUOTE -> {
+                ComposeUiString.misskey_achievement_self_quote_title
+            }
+
+            MisskeyAchievement.HTL20NPM -> {
+                ComposeUiString.misskey_achievement_htl20npm_title
+            }
+
+            MisskeyAchievement.VIEW_INSTANCE_CHART -> {
+                ComposeUiString.misskey_achievement_view_instance_chart_title
+            }
+
+            MisskeyAchievement.OUTPUT_HELLO_WORLD_ON_SCRATCHPAD -> {
+                ComposeUiString.misskey_achievement_output_hello_world_on_scratchpad_title
+            }
+
+            MisskeyAchievement.OPEN3WINDOWS -> {
+                ComposeUiString.misskey_achievement_open3windows_title
+            }
+
+            MisskeyAchievement.DRIVE_FOLDER_CIRCULAR_REFERENCE -> {
+                ComposeUiString.misskey_achievement_drive_folder_circular_reference_title
+            }
+
+            MisskeyAchievement.REACT_WITHOUT_READ -> {
+                ComposeUiString.misskey_achievement_react_without_read_title
+            }
+
+            MisskeyAchievement.CLICKED_CLICK_HERE -> {
+                ComposeUiString.misskey_achievement_clicked_click_here_title
+            }
+
+            MisskeyAchievement.JUST_PLAIN_LUCKY -> {
+                ComposeUiString.misskey_achievement_just_plain_lucky_title
+            }
+
+            MisskeyAchievement.SET_NAME_TO_SYUILO -> {
+                ComposeUiString.misskey_achievement_set_name_to_syuilo_title
+            }
+
+            MisskeyAchievement.PASSED_SINCE_ACCOUNT_CREATED1 -> {
+                ComposeUiString.misskey_achievement_passed_since_account_created1_title
+            }
+
+            MisskeyAchievement.PASSED_SINCE_ACCOUNT_CREATED2 -> {
+                ComposeUiString.misskey_achievement_passed_since_account_created2_title
+            }
+
+            MisskeyAchievement.PASSED_SINCE_ACCOUNT_CREATED3 -> {
+                ComposeUiString.misskey_achievement_passed_since_account_created3_title
+            }
+
+            MisskeyAchievement.LOGGED_IN_ON_BIRTHDAY -> {
+                ComposeUiString.misskey_achievement_logged_in_on_birthday_title
+            }
+
+            MisskeyAchievement.LOGGED_IN_ON_NEW_YEARS_DAY -> {
+                ComposeUiString.misskey_achievement_logged_in_on_new_years_day_title
+            }
+
+            MisskeyAchievement.COOKIE_CLICKED -> {
+                ComposeUiString.misskey_achievement_cookie_clicked_title
+            }
+
+            MisskeyAchievement.BRAIN_DIVER -> {
+                ComposeUiString.misskey_achievement_brain_diver_title
+            }
+
+            MisskeyAchievement.SMASH_TEST_NOTIFICATION_BUTTON -> {
+                ComposeUiString.misskey_achievement_smash_test_notification_button_title
+            }
+
+            MisskeyAchievement.TUTORIAL_COMPLETED -> {
+                ComposeUiString.misskey_achievement_tutorial_completed_title
+            }
+
+            MisskeyAchievement.BUBBLE_GAME_EXPLODING_HEAD -> {
+                ComposeUiString.misskey_achievement_bubble_game_exploding_head_title
+            }
+
+            MisskeyAchievement.BUBBLE_GAME_DOUBLE_EXPLODING_HEAD -> {
+                ComposeUiString.misskey_achievement_bubble_game_double_exploding_head_title
+            }
         }
 
 private val MisskeyAchievement.descriptionResId: ComposeUiString

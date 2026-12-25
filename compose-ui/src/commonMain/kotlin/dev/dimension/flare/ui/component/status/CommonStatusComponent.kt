@@ -928,9 +928,7 @@ private fun StatusTldrComponent(
     ) {
         PlatformText(
             style = PlatformTheme.typography.postBody,
-            text =
-                composeString(ComposeUiString.status_detail_tldr,
-                ),
+            text = composeString(ComposeUiString.status_detail_tldr),
         )
     }
     if (enabledTldr) {
@@ -1670,7 +1668,8 @@ private fun StatusPollComponent(
             poll.expiredAt?.let { expiredAt ->
                 PlatformText(
                     text =
-                        composeString(ComposeUiString.poll_expired_at,
+                        composeString(
+                            ComposeUiString.poll_expired_at,
                             expiredAt.full,
                         ),
                     modifier =

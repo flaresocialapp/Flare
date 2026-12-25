@@ -203,7 +203,14 @@ private fun ReplyPreviewRow(
             }
             if (canRevealWarning) {
                 PlatformText(
-                    text = composeString(if (warningRevealed) ComposeUiString.mastodon_item_show_less else ComposeUiString.mastodon_item_show_more),
+                    text =
+                        composeString(
+                            if (warningRevealed) {
+                                ComposeUiString.mastodon_item_show_less
+                            } else {
+                                ComposeUiString.mastodon_item_show_more
+                            },
+                        ),
                     style = PlatformTheme.typography.postBody,
                     color = PlatformTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold,

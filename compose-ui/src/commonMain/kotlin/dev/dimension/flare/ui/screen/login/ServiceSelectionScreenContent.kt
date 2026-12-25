@@ -697,7 +697,14 @@ private fun QrLoginContent(
         )
         Image(
             painter = rememberQrCodePainter(content),
-            contentDescription = composeString(if (qrCode == null) ComposeUiString.nostr_login_qr_button else ComposeUiString.plugin_login_qr_label),
+            contentDescription =
+                composeString(
+                    if (qrCode == null) {
+                        ComposeUiString.nostr_login_qr_button
+                    } else {
+                        ComposeUiString.plugin_login_qr_label
+                    },
+                ),
             modifier =
                 Modifier
                     .size(220.dp)
