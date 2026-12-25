@@ -567,7 +567,7 @@ interface ReplyPreviewV1 {
   totalCount?: number;
 }
 type NavigationTargetV1 =
-  | { type: "timelinePage"; pageId: string; title: WireTextV1; parameters?: Record<string, string> }
+  | { type: "timelinePage"; pageId: string; title: WireTextV1; parameters?: Record<string, string>; display?: "List" | "Grid" }
   | { type: "post" | "profile" | "article" | "gallery" | "manga"; key: EntityKeyV1 }
   | { type: "mangaChapter"; key: EntityKeyV1; chapterId: string }
   | { type: "link"; url: string };

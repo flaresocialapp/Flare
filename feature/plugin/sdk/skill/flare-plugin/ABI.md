@@ -522,8 +522,8 @@ grants, authenticated HTTP, scheduling and structured results.
 
 `flare.datasource.timeline-page/v1` registers `capabilities.timelinePage.load`.
 It accepts `{ pageId, page: PageRequestV1 }` and returns `PageV1<TimelineItemV1>`.
-`PostV1.target` and `PostPresentationV1.replyPreview.target` can use the `timelinePage` navigation target
-with `pageId`, a required `WireTextV1` title and optional string parameters.
+`PostV1.target`, `PostPresentationV1.replyPreview.target`, `FeedV1.target`, `MessageV1.target`, and `MangaTagV1.target` can use the `timelinePage` navigation target
+with `pageId`, a required `WireTextV1` title, optional string parameters, and optional `display` (`"List"` default or `"Grid"` for gallery waterfall layout).
 The Host binds plugin/package/account identity; target parameters live only in
 `page.parameters`. This capability does not register any home tab or catalog.
 Existing `detailType` hit handling, paging limits and validation still apply.

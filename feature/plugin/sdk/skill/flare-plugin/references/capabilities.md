@@ -174,8 +174,11 @@ direction, limit and cursor. Return `PageV1<TimelineItemV1>`; an empty page may
 advance its cursor. Unknown page IDs and remote failures must use the existing
 plugin error protocol rather than a successful empty list.
 
-The native page is a single column with a title, back navigation, refresh and
-pagination. It preserves supplied order without collapsing reply chains. Parent
+The native page has a title, back navigation, refresh and pagination. By default
+(`display: "List"` or omitted) it renders as a single column and preserves supplied
+order without collapsing reply chains. Set `display: "Grid"` (for example on manga
+tags or curated visual lists) to render the page in gallery waterfall layout,
+respecting `platform.showGalleryContent` and per-item `showGalleryContent`. Parent
 context, when useful, can be an ordinary returned row. There are no home tabs,
 page-level compose controls, sort controls or persistent page configuration.
 

@@ -395,7 +395,24 @@ Return `chapters` (or up to 32 `chapterGroups`, up to 5,000 chapters total) in
 **ascending reading order** (`index 0` is chapter 1, `index i + 1` is the next chapter);
 Flare defaults to descending display with a sort toggle. Every `chapter.id` must be
 unique across the entire `MangaV1`. `tags` and `tagGroups` (up to 64 groups, 200 tags
-per group) are mutually exclusive, as are `chapters` and `chapterGroups`. Locked chapters
+per group) are mutually exclusive, as are `chapters` and `chapterGroups`. To open a
+gallery-style tag listing natively inside Flare, give each `MangaTagV1` a
+`timelinePage` target with `display: "Grid"` (and declare `flare.datasource.timeline-page/v1`):
+
+```js
+tags: [{
+  name: "Sci-Fi",
+  target: {
+    type: "timelinePage",
+    pageId: "tag",
+    title: { value: "Sci-Fi" },
+    parameters: { tag: "sci-fi" },
+    display: "Grid",
+  },
+}]
+```
+
+Locked chapters
 (`locked: true`) require either `chapter.url` or `MangaV1.url` so the reader can link to
 the origin site.
 
