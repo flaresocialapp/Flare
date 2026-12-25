@@ -290,3 +290,94 @@ Every workstream must pass its functional tests **and** record before/after bina
 - Whether `social/bluesky`, `social/mastodon`, `social/misskey`, `social/nostr`, and `social/xqt` keep `export(...)` with heavy `@HiddenFromObjC` vs relocating their 1–6 Swift-used presenters/types to drop `export(...)` entirely (choose whichever produces the largest size cut with minimal Swift churn).
 - Whether `LLVM_LTO = YES_THIN` and `SWIFT_REFLECTION_METADATA_LEVEL = without-names` / `none` pass all iOS/macOS tests and produce meaningful size reductions; enable only those verified safe.
 - Whether `agents-core-iosarm64.klib` allows direct dependency exclusion of `ktor-server-*` / `kotlinx-schema-generator-json` or relies on Kotlin/Native DCE after removing `SimpleTool` reflective calls.
+
+---
+
+## 8. Measured Results
+
+**Verified Date:** 2026-12-26 (branch `reduce_app_size`, final implementation commit `3cc6c05ab`)
+
+> **Measurement & unit note:** Baseline Section 1 mixed binary `MiB` (e.g., `app-release.apk` `23.5 MB` = `24,605,096 B`, `Flare` stripped `76.01 MB` = `79,707,464 B`, `Assets.car` `8.66 MB` = `9,083,624 B`) and decimal `MB` (e.g., `Play est. 19.3 MB` = `19,290,821 B`, `__TEXT,__text` `57.19 MB` = `57,190,828 B`, `__DATA_CONST,__const` `12.13 MB` = `12,134,520 B`). Tables below report exact byte counts alongside `MiB` (and decimal `MB` where helpful) so every comparison is strictly apples-to-apples. Android measurements reflect the FOSS Release variant (no `app/google-services.json`).
+
+### Android Final Before / After (`app-release.apk` & `app-release.aab`)
+
+| Metric | Baseline (`c199c160f`) | Final (`3cc6c05ab`) | Delta |
+| --- | ---: | ---: | ---: |
+| **Universal APK `file-size`** | `24,605,096 B` (`23.47 MiB` / `24.61 MB`) | **`22,234,534 B` (`21.20 MiB` / `22.23 MB`)** | **`-2,370,562 B` (`-2.26 MiB`, `-9.6%`)** |
+| **Universal APK `download-size`** (`apkanalyzer`) | `19,290,821 B` (`18.40 MiB` / `19.29 MB`) | **`17,625,747 B` (`16.81 MiB` / `17.63 MB`)** | **`-1,665,074 B` (`-1.59 MiB`, `-8.6%`)** |
+| **Universal APK uncompressed entries** | `~36.28 MiB` | **`32,360,745 B` (`30.86 MiB`)** | **`-5.42 MiB` (`-14.9%`)** |
+| `*.dex` raw / compressed | `22,740,204 B` (`21.69 MiB`) / `10,410,034 B` (`9.93 MiB`) | **`19,493,948 B` (`18.59 MiB`) / `9,362,522 B` (`8.93 MiB`)** | **`-3.10 MiB` (`-14.3%`) / `-1.00 MiB` (`-10.1%`)** |
+| DEX defined bytes / classes / methods (`mapping.txt`) | `~18.40 MiB` / `25,778` / `101,310` | **`16,371,833 B` (`15.61 MiB`) / `22,869` / `90,368`** | **`-2.79 MiB` (`-15.1%`) / `-2,909` (`-11.3%`) / `-10,942` (`-10.8%`)** |
+| `lib/` (7 ABIs → 4 ABIs, JNA removed) | `~10.24 MiB` | **`9,823,512 B` (`9.37 MiB`)** | **`-0.87 MiB` (`-8.5%`)** |
+| `lib/arm64-v8a/` raw / compressed (in AAB) | `2.53 MiB` / `1.85 MiB` | **`2,488,928 B` (`2.37 MiB`) / `1,894,493 B` (`1.81 MiB`)** | **`-0.16 MiB` / `-0.04 MiB`** |
+| `resources.arsc` (universal APK, Stored) | `2,516,704 B` (`2.40 MiB`) | **`2,698,388 B` (`2.57 MiB`)** | `+0.17 MiB` (`+7.2%` — see note below) |
+| `assets/` raw / compressed | `~1.22 MiB` / `~0.35 MiB` | **`155,284 B` (`0.15 MiB`) / `65,031 B` (`0.06 MiB`)** | **`-1.07 MiB` (`-87.9%`) / `-0.29 MiB` (`-82.3%`)** |
+| String locale configs (`apkanalyzer resources configs`) | `112` | **`57`** (all 30 Flare locales + default + 26 base fallbacks) | **`-55` (`-49.1%`)** |
+| **AAB file size** (`app-release.aab`) | `~39.10 MB` (Task 1: `39,104,024 B`) | **`36,089,333 B` (`34.42 MiB`)** | **`-3.01 MB` vs Task 1** |
+| **AAB Play `arm64-v8a` + 1 locale est.** | `~12.5 MB` dl / `~26.0 MB` installed | **`~11.1 MiB` dl / `~21.7 MiB` installed** | **`~-1.4 MB` (`-11.0%`) / `~-4.3 MB` (`-16.6%`)** |
+
+- **Android `resources.arsc` note:** Workstream 1 `localeFilters` reduced `resources.arsc` from `2,516,704 B` (`2.40 MiB`, 112 configs) to `2,006,540 B` (`1.91 MiB`, 57 configs). Workstream 2 then migrated `compose-ui` strings out of unsplittable `assets/composeResources` (`-1.20 MB` raw / `-304 KB` cmp) and `String0..6_commonMainKt` DEX (`-1.18 MB` raw) into AAPT2 `resources.arsc` (`+692 KB` uncompressed across all 31 locales in the universal APK), allowing Google Play to deliver only the user's locale.
+- **Android AAB single-device estimate formula:** `bundletool` is not installed locally; estimate sums exact AAB `base/dex/` (`9,362,522 B` cmp / `19,493,948 B` raw) + `base/lib/arm64-v8a/` (`1,894,493 B` cmp / `2,488,928 B` raw) + `base/assets/` (`PublicSuffixDatabase.list`, `42,484 B` cmp / `132,737 B` raw) + `base/res/` & `other` (`120,534 B` cmp / `239,043 B` raw) + conservative single-locale `resources` allowance (`~250 KB` cmp / `~380 KB` raw, accounting for the additional `46.6 KB` default `compose-ui` XML now split per locale) = `11.13 MiB` download / `21.68 MiB` installed.
+- **Eliminated Android artifacts verified `0` in final `app-release.apk`:** `jansi`, `kotlin_builtins`, `composeResources`, `jnidispatch`, `PreviewActivity`, `compose.ui.String*`, `kotlinx.schema`, `kotlin.reflect.jvm`, and `kotlin-reflect.pro` (`configuration.txt`). `io.ktor.server` has `0` defined classes (only signature references inside unused `FeatureMessageRemoteServer`). All 8 R8-retained `META-INF/services/*` entries remain intact.
+- **Key final DEX package sizes (`mapping.txt`):** `dev.dimension.flare` `7,699,827 B` (down from `8.90 MB`), `data.network.xqt` `495,911 B` (down from `894,538 B`), `data.network.misskey` `244,875 B` (down from `342,643 B`), `kotlin.reflect` `1,464 B` (down from `926 KB`, `-99.8%`), `ai.koog` `539,848 B`, `ui.strings` `44,441 B`.
+
+### iOS Final Before / After (`Flare.app`, `arm64`, stripped with `strip -u -r`)
+
+| Metric | Baseline (`c199c160f`) | Final (`3cc6c05ab`) | Delta |
+| --- | ---: | ---: | ---: |
+| **Installed `Flare.app` (stripped exe, logical)** | `~89.4 MiB` | **`81,055,145 B` (`77.30 MiB`)** | **`-12.10 MiB` (`-13.5%`)** |
+| **Zipped IPA est.** (`zip -9 -r Payload/Flare.app`) | `~34.3 MiB` | **`30,898,266 B` (`29.47 MiB`)** | **`-4.83 MiB` (`-14.1%`)** |
+| **Stripped `Flare` executable (raw)** | `79,707,464 B` (`76.01 MiB`) | **`69,450,072 B` (`66.23 MiB`)** | **`-10,257,392 B` (`-9.78 MiB`, `-12.9%`)** |
+| **Stripped `Flare` executable (`zlib9` / `zip -9`)** | `24,945,933 B` (`23.79 MiB`) / `~23.95 MiB` | **`22,363,000 B` (`21.33 MiB`) / `22,440,270 B` (`21.40 MiB`)** | **`-2.46 MiB` (`-10.4%`) / `-2.55 MiB` (`-10.6%`)** |
+| `__TEXT` segment | `64,126,976 B` (`61.16 MiB`) | **`55,590,912 B` (`53.02 MiB`)** | **`-8,536,064 B` (`-8.14 MiB`, `-13.3%`)** |
+| `__TEXT,__text` | `57,190,828 B` (`54.54 MiB` / `57.19 MB`) | **`49,291,324 B` (`47.01 MiB` / `49.29 MB`)** | **`-7,899,504 B` (`-7.53 MiB`, `-13.8%`)** |
+| `__DATA_CONST` segment | `12,320,768 B` (`11.75 MiB`) | **`11,042,816 B` (`10.53 MiB`)** | **`-1,277,952 B` (`-1.22 MiB`, `-10.4%`)** |
+| `__DATA_CONST,__const` | `12,134,520 B` (`11.57 MiB` / `12.13 MB`) | **`10,858,008 B` (`10.36 MiB` / `10.86 MB`)** | **`-1,276,512 B` (`-1.22 MiB`, `-10.5%`)** |
+| `__DATA` segment / `__DATA,__objc_const` | `2,834,432 B` / `528,616 B` | **`2,408,448 B` / `408,192 B`** | **`-425,984 B` / `-120,424 B`** |
+| `__swift5_*` sum (11 sections) | `~1.66 MiB` | **`1,694,217 B` (`1.62 MiB`)** | **`-0.04 MiB` (`-2.7%`)** |
+| `KotlinSharedUI` static binary (`iosArm64` Release) | `199,650,792 B` (`190.40 MiB`) | **`173,888,928 B` (`165.83 MiB`)** | **`-25,761,864 B` (`-24.57 MiB`, `-12.9%`)** |
+| `KotlinSharedUI.h` `@interface`/`@protocol` / size | `2,059` / `4.2 MB` | **`1,228` / `1,445,920 B` (`1.38 MiB`)** | **`-831` (`-40.4%`) / `-67%`** |
+| `Flare.app/Assets.car` raw / `zip -9` | `9,083,624 B` (`8.66 MiB`) / `~8.54 MiB` | **`6,756,088 B` (`6.44 MiB`) / `6,558,993 B` (`6.26 MiB`)** | **`-2.22 MiB` (`-25.6%`) / `-2.28 MiB` (`-26.8%`)** |
+| `Assets.car` renditions / `ARGB-16` count | `90` / `22` | **`68` / `0`** (`69` JSON rows incl. metadata) | **`-22` redundant `ARGB-16` renditions** |
+| `*.lproj` (30 dirs) raw / `zip -9` | `~3.31 MiB` / `~1.25 MiB` | **`3,474,629 B` (`3.31 MiB`) / `1,311,593 B` (`1.25 MiB`)** | unchanged (0 locales lost) |
+| `FlareAppleResource.bundle` raw / `zip -9` | `~0.87 MiB` / `~0.39 MiB` | **`915,290 B` (`0.87 MiB`) / `403,854 B` (`0.39 MiB`)** | unchanged (`Assets.car` `914,536 B`) |
+| `GoogleAdsOnDeviceConversion.framework` | Present (`5.0 MB` build lib) | **Absent** (both iOS & macOS Release) | **eliminated** |
+| `GoogleAppMeasurementIdentitySupport.framework` | Present | **Absent** (both iOS & macOS Release) | **eliminated** |
+
+- **iOS `KotlinSharedUI.h` ruling (`1,228` vs `< 900` target):** Accepted `1,228` declarations (`-40.4%`, header `-67%`, static archive `-24.57 MiB`, SKIE Swift files `324 → 222`, `kotlinx.serialization.json` & SKIE `KotlinxSerializationCore` eliminated) because the remaining declarations are directly consumed by Swift, sealed hierarchies switched on via SKIE `onEnum(of:)`, Kotlin/Coroutines/SKIE/Paging runtime types, or `kotlinx.serialization.core` types pulled by `@Serializable` companions on Swift-exported models (`DeeplinkRoute`, `UiTimelineV2`, etc.). Going below `900` requires an out-of-scope architectural decoupling of `@Serializable` from exported models.
+- **iOS Release flags evaluated & rejected:** `SWIFT_REFLECTION_METADATA_LEVEL=without-names` (saves only `96 KiB` raw / `37.7 KiB` `zlib9`, breaks `String(describing:)` used in `Route.hash(into:)` and 30+ identity/cache keys) and `LLVM_LTO=YES_THIN` (breaks `bitcode_strip` on static frameworks and grows `__TEXT,__text` by `+1,004 B`).
+- **Real App Store download caveat:** As noted in Section 1, FairPlay `__TEXT` encryption increases real App Store download size relative to unencrypted `zip -9`; the `-7.53 MiB` raw `__TEXT,__text` reduction directly benefits both unencrypted install size and link times.
+
+### Per-Workstream Breakdown (Incremental Attribution)
+
+| Task / Workstream | Commits | Measured Impact |
+| --- | --- | --- |
+| **Task 1 (WS1):** Dead Android deps (`jna`, `ui-tooling`, `media3-ui`), packaging excludes, `localeFilters` | `0840a9f47` | APK `24,605,096 → 22,924,548 B` (`-1.68 MB`), dl `19,290,821 → 18,780,859 B` (`-510 KB`), `resources.arsc` `112 → 57` configs (`-510 KB`) |
+| **Task 2 (WS2):** `compose-ui` native Android `R.string` + 29-locale reconciliation | `83b190664`, `2ac257583` | Raw DEX `-1.18 MB` (`0` `compose.ui.String*`), `assets/composeResources` = `0` (`-304 KB` cmp), APK dl `18,780,859 → 18,527,447 B` (`-253 KB`) |
+| **Task 3 (WS3):** `koog-agents` submodule split + non-reflective `FlareSimpleTool` | `ef05852a1` | APK `23,157,164 → 22,970,604 B` (`-187 KB`), dl `18,527,447 → 18,352,252 B` (`-175 KB`); eliminated `kotlinx-schema`, `ktor-server`, `jansi`, `serialization-jackson`, `coroutines-jdk9` |
+| **Task 4 (WS4a):** `social:misskey` dead APIs (17 interfaces, 234 methods), 198 DTOs, 33 `data class` → `class` | `cc17111be` | `data.network.misskey` DEX `342,643 → 244,875 B` (`-98 KB`, `-28.5%`; combined APK measured after Task 5) |
+| **Task 5 (WS4b):** `social:xqt` dead APIs (3 interfaces, 27 methods), 292 models, 242 `data class` → `class`, `ozone` `kotlin-reflect` exclusion, `.kotlin_builtins` exclude | `bebff94ca` | APK `22,970,604 → 22,234,534 B` (`-736 KB`, incl. Task 4), dl `18,352,252 → 17,624,757 B` (`-727 KB`); `xqt` DEX `-399 KB` (`-44.6%`), `kotlin.reflect` `-861 KB` (`-99.8%`), `0` `kotlin_builtins`, `0` `kotlin-reflect.pro` |
+| **Task 6 (WS5):** `apple-shared` drop `fanbox`/`pixiv`/`vvo` exports, +430 `@HiddenFromObjC`, SKIE tuning | `13f991d48`, `68cc2c9cd` | `KotlinSharedUI.h` `2,059 → 1,228` (`-40.4%`, `4.2 MB → 1.38 MiB`), static `KotlinSharedUI` `190.4 → 165.8 MiB` (`-24.6 MiB`), SKIE Swift files `324 → 222` |
+| **Task 7 (WS6):** Release `-Osize`/`-Os`/`space`, dedup `-ObjC`, `FirebaseAnalyticsCore`, sRGB 8-bit icon PNGs | `3cc6c05ab` | `Assets.car` `9,083,624 → 6,756,088 B` (`-25.6%`, `0` `ARGB-16`), `GoogleAdsOnDeviceConversion` eliminated; combined Task 6+7 stripped `Flare` `-10.26 MB` raw (`-12.9%`) / `-2.58 MB` `zlib9` (`-10.4%`) |
+
+### Final Verification Gate Summary
+
+| Gate | Result |
+| --- | --- |
+| `./gradlew :app:ktlintCheck :desktopApp:ktlintCheck --max-workers=2` | **PASS** |
+| `./gradlew jvmTest :desktopApp:test --max-workers=2` | **PASS** (`jvmTest`: `3,577` tests / `499` suites, `0` fail, `1` skip; `:desktopApp:test`: `138` tests / `25` suites, `0` fail) |
+| `./gradlew iosSimulatorArm64Test --max-workers=2` (all 14 test-bearing modules) | **PASS** (`2,377 / 2,377` passed; note: `:shared` and `:feature:plugin` hit a pre-existing standalone `simctl spawn` `_dispatch_ios_simulator_memorypressure_init` SIGTRAP inside CoreGraphics on macOS 27.3.1, matching Dec 25 `16:29`/`16:35` baseline crash logs — both passed `1,212/1,212` and `213/213` when executed directly on a booted temporary iOS 27.2 simulator) |
+| `./gradlew macosArm64Test --max-workers=2` | **PASS** (`2,252` tests / `325` suites, `0` fail, `0` skip) |
+| `./gradlew :shared:compileKotlinWasmJs --max-workers=2` | **PASS** (no non-browser `wasmJs` test tasks exist; `wasmJsBrowserTest` excluded per CI) |
+| `./gradlew :app:assembleRelease :app:bundleRelease :app:check :app:lint -x ktlintCheck --max-workers=2` | **PASS** (`:app:testDebugUnitTest`: `123/123`, `0` lint errors; `584` warnings / `27` notes in SARIF) |
+| F-Droid Non-FOSS check (`.github/scripts/check_fdroid_nonfoss_pr.sh` + `sed` strip validation) | **PASS** (`0` suss matches; all Non-FOSS blocks in `settings.gradle.kts`, `app/build.gradle.kts`, `apple-shared/build.gradle.kts` balanced and valid) |
+| `xcodegen` + `iOS` Release + `macOS` Release (`CODE_SIGNING_ALLOWED=NO`) | **PASS** (both `BUILD SUCCEEDED`; `GoogleAdsOnDeviceConversion.framework` absent from both bundles) |
+| `iOSTests` (isolated temp `iPhone 17 Pro` iOS 27.2 sim) | **PASS** (`245 / 245`, `0` failures) |
+| `TimelineControllerTests` (isolated temp `iPhone 17 Pro` iOS 27.2 sim) | **`444` executed, `1` skipped, `0` new failures** — `AppleKoinResolutionTests` passed; only the 2 known pre-existing failures (`TimelineControllerIntegrationTests.testHostedSectionsLoadingAboveAPendingLayoutBookmarkPreserveItsOriginalTopness` and `WebViewProxyTests.testLoginScreensPreserveFormOnRemountAndKeepCookiesOnGlobalChange`, verified reproducing identically on pre-Task-6 baseline `bebff94ca`) |
+| `MacTimelineTests` (`platform=macOS,arch=arm64`) | **PASS** (`113` executed, `1` skipped, `0` failures) |
+
+### Residual Optimization Opportunities (Out of Scope for Approach 1)
+
+- On Android, `kotlin-reflect` and `compose-ui` string bloat are fully eliminated; remaining largest items are `libsecp256k1-jni.so` (`1.34 MiB`), `libsqliteJni.so` (`1.02 MiB`, FTS5), and multi-ABI `lib/` (`9.37 MiB` in universal APK).
+- On iOS, `AppIcon.icon` Liquid Glass compatibility bitmaps dominate `Assets.car` (`~5.8 MiB` of `6.44 MiB`); further `KotlinSharedUI.h` reduction below `1,228` requires decoupling `@Serializable` from Swift-exported models (`DeeplinkRoute`, `UiTimelineV2`, etc.).
+- Minor pre-existing items left untouched: `FontAwesomeIcon.deleteLeft` / `delete-left.symbolset`, 7 unreferenced `*Kt` helper interfaces in `KotlinSharedUI.h`, and pre-existing `ktlint` warnings in untouched files of `:compose-ui`, `:social:misskey`, and `:social:bluesky`.
