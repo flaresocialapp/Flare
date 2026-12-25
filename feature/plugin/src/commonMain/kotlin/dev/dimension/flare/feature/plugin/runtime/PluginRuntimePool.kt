@@ -24,6 +24,7 @@ import kotlinx.serialization.json.JsonElement
 import okio.FileSystem
 import kotlin.native.HiddenFromObjC
 
+@HiddenFromObjC
 public data class PluginRuntimeKeyV1 private constructor(
     val pluginId: String,
     val packageHash: String,
@@ -580,10 +581,12 @@ public class PluginRuntimePool(
     )
 }
 
+@HiddenFromObjC
 public class PluginRuntimePausedException(
     pluginId: String,
 ) : IllegalStateException("Plugin is paused for this process: $pluginId")
 
+@HiddenFromObjC
 public class PluginRuntimeUnavailableException(
     pluginId: String,
     cause: Throwable,
