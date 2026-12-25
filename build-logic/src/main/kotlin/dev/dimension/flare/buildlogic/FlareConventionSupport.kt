@@ -113,6 +113,8 @@ class FlareAndroidApplicationSpec internal constructor(
                         "META-INF/*LICENSE*",
                         "META-INF/DEPENDENCIES",
                         "META-INF/*.version",
+                        "kotlin/*.kotlin_builtins",
+                        "kotlin/**/*.kotlin_builtins",
                     )
                 }
             }

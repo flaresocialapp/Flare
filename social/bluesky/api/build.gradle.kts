@@ -69,3 +69,14 @@ lexicons {
 tasks.matching { it.name.startsWith("runKtlint") }.configureEach {
     dependsOn(tasks.named("generateLexicons"))
 }
+
+// moe.tlaster.ozone:api-gen-runtime* declares kotlin-reflect transitively but bytecode
+// only calls kotlin-stdlib APIs (kotlin.jvm.internal.Reflection, KClass, KType).
+configurations
+    .matching {
+        val lower = it.name.lowercase()
+        (lower.startsWith("android") || lower.startsWith("jvm")) &&
+            (lower.contains("classpath") || lower.contains("dependencies") || lower.contains("elements"))
+    }.configureEach {
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-reflect")
+    }
