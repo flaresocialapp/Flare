@@ -14,6 +14,11 @@ import AppKit
 // Hoists @ScaledMetric, @Environment reads to a single place
 // instead of duplicating them in every child view instance.
 
+public nonisolated enum StatusActionsRowStyle: Equatable, Sendable {
+    case timeline
+    case centeredPill(spacing: CGFloat = 20)
+}
+
 public struct StatusActionsView: View {
     @Environment(\.timelineAppearance.postActionStyle) private var postActionStyle
     @Environment(\.timelineAppearance.showNumbers) private var showNumbers
@@ -31,7 +36,15 @@ public struct StatusActionsView: View {
     private let applyPostActionLayout: Bool
     private let topPadding: CGFloat
     private let postKey: String?
+    private let rowStyle: StatusActionsRowStyle
     @Environment(\.displayScale) private var displayScale
+
+    public static func visibleNonDividerActions(from actions: [ActionMenu]) -> [ActionMenu] {
+        actions.filter { action in
+            if case .divider = onEnum(of: action) { return false }
+            return true
+        }
+    }
 
     public init(
         data: [ActionMenu],
@@ -40,7 +53,8 @@ public struct StatusActionsView: View {
         applyPostActionLayout: Bool = true,
         topPadding: CGFloat = 0,
         isDetail: Bool = false,
-        postKey: String? = nil
+        postKey: String? = nil,
+        rowStyle: StatusActionsRowStyle = .timeline
     ) {
         self.data = data
         self.useText = useText
@@ -48,6 +62,7 @@ public struct StatusActionsView: View {
         self.applyPostActionLayout = applyPostActionLayout
         self.topPadding = topPadding
         self.postKey = postKey
+        self.rowStyle = rowStyle
     }
 
     public var body: some View {
@@ -63,14 +78,28 @@ public struct StatusActionsView: View {
                                      metrics: metrics, showNumbers: showNumbers, openURL: openURL)
                 }
             } else if !actions.isEmpty {
-                let isStretched = postActionStyle == .stretch && allowSpacer
-                StatusActionRowLayout(metrics: metrics, style: postActionStyle, allowSpacer: allowSpacer,
-                                      lastHasNumber: hasTrailingCount(actions)) {
-                    ForEach(0..<actions.count, id: \.self) { index in
-                        StatusActionView(data: actions[index], useText: false,
-                                         isFixedWidth: !isStretched && postActionFixedWidth && index != actions.count - 1,
-                                         metrics: metrics, showNumbers: showNumbers, openURL: openURL,
-                                         animationIdentity: animationIdentity(for: actions[index], position: index))
+                Group {
+                    switch rowStyle {
+                    case .timeline:
+                        let isStretched = postActionStyle == .stretch && allowSpacer
+                        StatusActionRowLayout(metrics: metrics, style: postActionStyle, allowSpacer: allowSpacer,
+                                              lastHasNumber: hasTrailingCount(actions)) {
+                            ForEach(0..<actions.count, id: \.self) { index in
+                                StatusActionView(data: actions[index], useText: false,
+                                                 isFixedWidth: !isStretched && postActionFixedWidth && index != actions.count - 1,
+                                                 metrics: metrics, showNumbers: showNumbers, openURL: openURL,
+                                                 animationIdentity: animationIdentity(for: actions[index], position: index))
+                            }
+                        }
+                    case .centeredPill(let spacing):
+                        StatusActionCenteredPillLayout(spacing: spacing) {
+                            ForEach(0..<actions.count, id: \.self) { index in
+                                StatusActionView(data: actions[index], useText: false,
+                                                 isFixedWidth: false,
+                                                 metrics: metrics, showNumbers: showNumbers, openURL: openURL,
+                                                 animationIdentity: animationIdentity(for: actions[index], position: index))
+                            }
+                        }
                     }
                 }
                 .font(.system(size: metrics.fontSize))
@@ -588,6 +617,46 @@ private struct StatusActionRowLayout: Layout {
             let frame = frames[index]
             subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), anchor: .topLeading,
                           proposal: ProposedViewSize(frame.size))
+        }
+    }
+}
+
+private struct StatusActionCenteredPillLayout: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let gaps = CGFloat(max(sizes.count - 1, 0)) * spacing
+        let naturalWidth = sizes.reduce(CGFloat.zero) { $0 + $1.width } + gaps
+        let height = sizes.map(\.height).max() ?? 0
+        if let proposedWidth = proposal.width, proposedWidth.isFinite {
+            return CGSize(width: min(naturalWidth, proposedWidth), height: height)
+        }
+        return CGSize(width: naturalWidth, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let gaps = CGFloat(max(sizes.count - 1, 0)) * spacing
+        let naturalWidths = sizes.map(\.width)
+        let naturalTotal = naturalWidths.reduce(0, +) + gaps
+        let widths: [CGFloat]
+        if naturalTotal > bounds.width, naturalTotal > gaps {
+            let available = max(bounds.width - gaps, 0)
+            let scale = available / max(naturalWidths.reduce(0, +), 1)
+            widths = naturalWidths.map { $0 * scale }
+        } else {
+            widths = naturalWidths
+        }
+        let placedTotal = widths.reduce(0, +) + gaps
+        var currentX = bounds.minX + max((bounds.width - placedTotal) / 2, 0)
+        for (index, subview) in subviews.enumerated() {
+            let size = CGSize(width: widths[index], height: sizes[index].height)
+            let y = bounds.minY + (bounds.height - size.height) / 2
+            subview.place(at: CGPoint(x: currentX, y: y), anchor: .topLeading, proposal: ProposedViewSize(size))
+            currentX += size.width + spacing
         }
     }
 }

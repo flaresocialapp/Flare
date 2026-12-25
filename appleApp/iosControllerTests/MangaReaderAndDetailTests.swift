@@ -2050,6 +2050,112 @@ final class MangaReaderAndDetailTests: XCTestCase {
         }
     }
 
+    func testMangaDetailFormattingAndStatusActionsCenteredPillLayout() async throws {
+        let continueTarget = PrimaryReadTarget(
+            chapterId: "ch-2",
+            chapterTitle: "Chapter 2",
+            initialPage: 3,
+            isContinue: true,
+            isSingleChapterWork: false
+        )
+        let startTarget = PrimaryReadTarget(
+            chapterId: "ch-1",
+            chapterTitle: "Chapter 1",
+            initialPage: 0,
+            isContinue: false,
+            isSingleChapterWork: false
+        )
+
+        XCTAssertEqual(
+            MangaDetailFormatting.compactPrimaryReadButtonTitle(for: continueTarget),
+            FlareAppleUILocalization.string("manga_detail_continue", fallback: "Continue")
+        )
+        XCTAssertEqual(
+            MangaDetailFormatting.compactPrimaryReadButtonTitle(for: startTarget),
+            FlareAppleUILocalization.string("manga_detail_read", fallback: "Read")
+        )
+        XCTAssertNil(MangaDetailFormatting.readProgressSummary(readCount: 0, totalCount: 10))
+        XCTAssertNil(MangaDetailFormatting.readProgressSummary(readCount: 1, totalCount: 1))
+        XCTAssertEqual(
+            MangaDetailFormatting.readProgressSummary(readCount: 4, totalCount: 12),
+            FlareAppleUILocalization.string(
+                "manga_detail_read_progress",
+                fallback: "%1$lld / %2$lld read",
+                arguments: [Int64(4), Int64(12)]
+            )
+        )
+
+        let dividerOnly: [ActionMenu] = [ActionMenu.Divider.shared]
+        XCTAssertTrue(StatusActionsView.visibleNonDividerActions(from: dividerOnly).isEmpty)
+
+        let singleAction = ActionMenu.Item(
+            updateKey: "bm-1",
+            icon: .bookmark,
+            text: nil,
+            count: UiNumber(value: 12),
+            color: .contentColor,
+            clickEvent: ClickEventNoop.shared,
+            actionFamily: .bookmark,
+            enabled: true
+        )
+        XCTAssertEqual(
+            StatusActionsView.visibleNonDividerActions(from: [ActionMenu.Divider.shared, singleAction]).count,
+            1
+        )
+
+        let restrictiveLayout = PostActionLayoutConfig(
+            enabled: true,
+            primary: [],
+            overflow: [],
+            hidden: [.bookmark]
+        )
+        let defaults = TimelineAppearance.companion.Default
+        let restrictiveAppearance = defaults.doCopy(
+            avatarShape: defaults.avatarShape,
+            showMedia: defaults.showMedia,
+            showSensitiveContent: defaults.showSensitiveContent,
+            expandContentWarning: defaults.expandContentWarning,
+            expandMediaSize: defaults.expandMediaSize,
+            limitSingleMediaHeight: defaults.limitSingleMediaHeight,
+            mediaLayout: defaults.mediaLayout,
+            limitMediaGridToNine: defaults.limitMediaGridToNine,
+            videoAutoplay: defaults.videoAutoplay,
+            showLinkPreview: defaults.showLinkPreview,
+            compatLinkPreview: defaults.compatLinkPreview,
+            showEmojiReactions: defaults.showEmojiReactions,
+            showNumbers: true,
+            postActionStyle: .leftAligned,
+            postActionLayout: restrictiveLayout,
+            postActionFixedWidth: true,
+            fullWidthPost: defaults.fullWidthPost,
+            absoluteTimestamp: defaults.absoluteTimestamp,
+            showPlatformLogo: defaults.showPlatformLogo,
+            timelineDisplayMode: .card,
+            galleryContentDisplay: defaults.galleryContentDisplay,
+            aiConfig: defaults.aiConfig,
+            lineLimit: defaults.lineLimit,
+            showTranslateButton: defaults.showTranslateButton
+        )
+        let pillHost = UIHostingController(
+            rootView: StatusActionsView(
+                data: [singleAction],
+                useText: false,
+                applyPostActionLayout: false,
+                isDetail: true,
+                postKey: "manga-pill-test",
+                rowStyle: .centeredPill(spacing: 20)
+            )
+            .environment(\.timelineAppearance, restrictiveAppearance)
+        )
+        let pillSize = pillHost.sizeThatFits(in: CGSize(width: 360, height: 100))
+        XCTAssertGreaterThan(pillSize.width, 20)
+        XCTAssertLessThan(
+            pillSize.width,
+            160,
+            "Single-action centered pill must hug content instead of expanding to full width"
+        )
+    }
+
     func testIOSReaderChapterSheetMoreMenuAndSpreadPageActions() async throws {
         let ch1 = UiMangaChapter(id: "ch-1", title: "Chapter 1: Dawn", subtitle: "Vol. 1", uploadedAt: nil, locked: false, url: "https://manga.example/ch/1")
         let ch2 = UiMangaChapter(id: "ch-2", title: "Chapter 2: Horizon", subtitle: "Vol. 1", uploadedAt: nil, locked: false, url: "https://manga.example/ch/2")
