@@ -297,6 +297,52 @@ final class TimelineRefreshAnimationTests: XCTestCase {
         try assertScrolledToExpandedTop()
     }
 
+    func testGalleryProgrammaticRefreshAtTopDoesNotShiftOrMinimizeNavigationBar() async throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Navigation bar minimization requires iOS 27") }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIGalleryTimelineController()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousKeyWindow?.makeKey()
+        }
+
+        var content = TimelineContent()
+        content.state = .loaded
+        content.items = (0..<40).map { .post(makeTimelineTestRow($0)) }
+        controller.submit(content)
+        window.rootViewController = UIHostingController(rootView: RefreshHome(controller: controller, title: "Gallery"))
+        window.makeKeyAndVisible()
+        try await Task.sleep(for: .milliseconds(700))
+
+        let list = try XCTUnwrap(controller.view.subviews.compactMap { $0 as? TimelineCollectionView }.first)
+        let expandedTopInset = list.safeAreaInsets.top
+        XCTAssertGreaterThan(expandedTopInset, 50)
+        let firstPathBefore = try XCTUnwrap(list.readingIndexPath?("g:case-0"))
+        let firstCellBefore = try XCTUnwrap(list.cellForItem(at: firstPathBefore))
+        let initialMinY = firstCellBefore.convert(firstCellBefore.bounds, to: window).minY
+
+        content.isRefreshing = true
+        controller.submit(content)
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertEqual(list.refreshControl?.isRefreshing, true)
+        XCTAssertLessThan(list.contentOffset.y, -expandedTopInset - 30)
+        content.isRefreshing = false
+        controller.submit(content)
+        try await Task.sleep(for: .milliseconds(900))
+
+        XCTAssertEqual(list.safeAreaInsets.top, expandedTopInset, accuracy: 1,
+                       "Finishing a programmatic refresh at the top must not trigger navigation bar minimization")
+        XCTAssertEqual(list.contentOffset.y, -expandedTopInset, accuracy: 1)
+        let firstPathAfter = try XCTUnwrap(list.readingIndexPath?("g:case-0"))
+        let firstCellAfter = try XCTUnwrap(list.cellForItem(at: firstPathAfter))
+        XCTAssertEqual(firstCellAfter.convert(firstCellAfter.bounds, to: window).minY, initialMinY, accuracy: 1)
+        XCTAssertFalse(list.isPresentingRefresh)
+        XCTAssertFalse(list.hasReadingPosition)
+    }
+
     private func findTabBarController(in controller: UIViewController) -> UITabBarController? {
         if let tabBarController = controller as? UITabBarController {
             return tabBarController
@@ -340,7 +386,8 @@ final class TimelineRefreshAnimationTests: XCTestCase {
 
     @available(iOS 27.0, *)
     private struct RefreshHome: View {
-        let controller: UITimelineCollectionViewController
+        let controller: UIViewController
+        var title: String = "Timeline"
 
         var body: some View {
             TabView {
@@ -348,7 +395,7 @@ final class TimelineRefreshAnimationTests: XCTestCase {
                     NavigationStack {
                         Timeline(controller: controller)
                             .ignoresSafeArea(edges: .vertical)
-                            .navigationTitle("Timeline")
+                            .navigationTitle(title)
                             .navigationBarTitleDisplayMode(.inline)
                             .modifier(ScrollMinimizingNavigationBar())
                     }
@@ -360,9 +407,9 @@ final class TimelineRefreshAnimationTests: XCTestCase {
     }
 
     private struct Timeline: UIViewControllerRepresentable {
-        let controller: UITimelineCollectionViewController
-        func makeUIViewController(context: Context) -> UITimelineCollectionViewController { controller }
-        func updateUIViewController(_ controller: UITimelineCollectionViewController, context: Context) {}
+        let controller: UIViewController
+        func makeUIViewController(context: Context) -> UIViewController { controller }
+        func updateUIViewController(_ controller: UIViewController, context: Context) {}
     }
 
     @MainActor

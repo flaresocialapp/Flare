@@ -917,6 +917,110 @@ final class TimelineCollectionViewTests: XCTestCase {
         XCTAssertEqual(view.contentOffset.y, -restingInset, accuracy: 0.5)
     }
 
+    func testUnrevealedBeginRefreshingAtTopDoesNotShiftContentWhenEnding() async throws {
+        let fixture = Fixture(width: 390, columns: 1)
+        let window = fixture.showInWindow()
+        defer { window.isHidden = true }
+        let view = fixture.collectionView
+        view.alwaysBounceVertical = true
+        view.contentInsetAdjustmentBehavior = .automatic
+        window.rootViewController?.additionalSafeAreaInsets.top = 100
+        view.setTopContentInset(52)
+        window.layoutIfNeeded()
+        fixture.settle()
+        let restingInset = view.adjustedContentInset.top
+        fixture.scroll(to: -restingInset)
+        let control = UIRefreshControl()
+        view.refreshControl = control
+
+        view.beginRefreshing(revealingIndicator: false)
+        try await Task.sleep(for: .milliseconds(300))
+        fixture.settle()
+        XCTAssertTrue(control.isRefreshing)
+        XCTAssertGreaterThan(view.adjustedContentInset.top, restingInset + 10)
+        XCTAssertEqual(view.contentOffset.y, -restingInset, accuracy: 0.5)
+
+        view.endRefreshing()
+        try await Task.sleep(for: .milliseconds(400))
+        fixture.settle()
+        XCTAssertEqual(view.adjustedContentInset.top, restingInset, accuracy: 0.5)
+        XCTAssertEqual(view.contentOffset.y, -restingInset, accuracy: 0.5,
+                       "Ending a refresh that never revealed a spinner gap must not scroll content upward")
+        XCTAssertFalse(view.isPresentingRefresh)
+        XCTAssertFalse(view.hasReadingPosition)
+    }
+
+    func testSlightTopOverscrollBeginRefreshingDoesNotShiftContentWhenEnding() async throws {
+        let fixture = Fixture(width: 390, columns: 1)
+        let window = fixture.showInWindow()
+        defer { window.isHidden = true }
+        let view = fixture.collectionView
+        view.alwaysBounceVertical = true
+        view.contentInsetAdjustmentBehavior = .automatic
+        window.rootViewController?.additionalSafeAreaInsets.top = 100
+        view.setTopContentInset(52)
+        window.layoutIfNeeded()
+        fixture.settle()
+        let restingInset = view.adjustedContentInset.top
+        fixture.scroll(to: -restingInset - 5)
+        let control = UIRefreshControl()
+        view.refreshControl = control
+
+        view.beginRefreshing(revealingIndicator: false)
+        try await Task.sleep(for: .milliseconds(300))
+        fixture.settle()
+        XCTAssertTrue(control.isRefreshing)
+        XCTAssertGreaterThan(view.adjustedContentInset.top, restingInset + 10)
+
+        view.endRefreshing()
+        try await Task.sleep(for: .milliseconds(400))
+        fixture.settle()
+        // Bookmark cleanup is dispatched outside the collection's layout pass.
+        try await Task.sleep(for: .milliseconds(10))
+        XCTAssertEqual(view.adjustedContentInset.top, restingInset, accuracy: 0.5)
+        XCTAssertEqual(view.contentOffset.y, -restingInset, accuracy: 0.5,
+                       "A small overscroll below the refresh threshold must not collapse a full refresh gap")
+        XCTAssertFalse(view.isPresentingRefresh)
+        XCTAssertFalse(view.hasReadingPosition)
+    }
+
+    func testSnapshotDeferralEndedFiresWhenNonAnimatingRefreshEndCompletes() async throws {
+        let fixture = Fixture(width: 390, columns: 1)
+        let window = fixture.showInWindow()
+        defer { window.isHidden = true }
+        let view = fixture.collectionView
+        view.alwaysBounceVertical = true
+        view.contentInsetAdjustmentBehavior = .automatic
+        window.rootViewController?.additionalSafeAreaInsets.top = 100
+        view.setTopContentInset(52)
+        window.layoutIfNeeded()
+        fixture.settle()
+        fixture.scroll(to: 600)
+        let control = UIRefreshControl()
+        view.refreshControl = control
+
+        var deferralEndedCount = 0
+        view.onSnapshotDeferralEnded = { deferralEndedCount += 1 }
+
+        view.beginRefreshing(revealingIndicator: true)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(control.isRefreshing)
+        XCTAssertFalse(view.shouldDeferSnapshotChanges)
+
+        view.endRefreshing()
+        if view.shouldDeferSnapshotChanges {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+            while view.shouldDeferSnapshotChanges && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertFalse(view.shouldDeferSnapshotChanges)
+            XCTAssertGreaterThanOrEqual(deferralEndedCount, 1,
+                                        "Clearing snapshot deferral without scroll animation must notify the owner")
+        } else {
+            XCTAssertFalse(view.isPresentingRefresh)
+        }
+    }
+
     func testNativeRefreshStartsWithAnimationsEnabled() async throws {
         final class RefreshControl: UIRefreshControl {
             var animationStates: [Bool] = []
