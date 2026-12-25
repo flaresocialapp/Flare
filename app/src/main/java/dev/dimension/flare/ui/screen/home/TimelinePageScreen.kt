@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.dimension.flare.data.model.appearance.TimelineAppearance
 import dev.dimension.flare.ui.component.BackButton
 import dev.dimension.flare.ui.component.FlareScaffold
 import dev.dimension.flare.ui.component.FlareTopAppBar
@@ -25,6 +26,20 @@ import dev.dimension.flare.ui.presenter.TimelinePagePresenter
 import dev.dimension.flare.ui.presenter.invoke
 import dev.dimension.flare.ui.route.DeeplinkRoute
 import moe.tlaster.precompose.molecule.producePresenter
+
+internal data class AndroidTimelinePageLayoutConfig(
+    val appearance: TimelineAppearance,
+    val allowGalleryMode: Boolean,
+)
+
+internal fun resolveAndroidTimelinePageLayoutConfig(
+    page: DeeplinkRoute.Timeline.Page,
+    baseAppearance: TimelineAppearance,
+): AndroidTimelinePageLayoutConfig =
+    AndroidTimelinePageLayoutConfig(
+        appearance = TimelinePagePresenter.appearance(baseAppearance, page),
+        allowGalleryMode = TimelinePagePresenter.allowsGalleryMode(page),
+    )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,8 +65,9 @@ internal fun TimelinePageScreen(
     FlareScaffold(
         topBar = { FlareTopAppBar(title = { Text(text = page.title) }, navigationIcon = { BackButton(onBack) }) },
     ) { padding ->
+        val layoutConfig = resolveAndroidTimelinePageLayoutConfig(page, LocalTimelineAppearance.current)
         CompositionLocalProvider(
-            LocalTimelineAppearance provides TimelinePagePresenter.appearance(LocalTimelineAppearance.current),
+            LocalTimelineAppearance provides layoutConfig.appearance,
         ) {
             RefreshContainer(
                 onRefresh = state::refreshSync,
@@ -62,6 +78,7 @@ internal fun TimelinePageScreen(
                     LazyStatusVerticalStaggeredGrid(
                         columns = StaggeredGridCells.Fixed(1),
                         contentPadding = padding,
+                        allowGalleryMode = layoutConfig.allowGalleryMode,
                         modifier = Modifier.fillMaxSize(),
                     ) { status(state.listState, detailStatusKey = page.detailStatusKey) }
                 },
