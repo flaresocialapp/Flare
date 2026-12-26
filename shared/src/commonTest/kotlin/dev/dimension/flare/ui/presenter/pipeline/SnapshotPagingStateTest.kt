@@ -40,6 +40,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import androidx.paging.PagingState as AndroidPagingState
@@ -310,6 +311,234 @@ class SnapshotPagingStateTest {
                     onItemAccessed = {},
                 ),
             )
+        }
+
+    @Test
+    fun autoAdvanceDoesNotStopDuringSourceToRemoteAppendHandoff() =
+        withMainDispatcher {
+            val rawItems = PagingItems<TimelineRecord>(cached = null)
+            val rawSnapshot = ItemSnapshotList<TimelineRecord>(0, 0, List(20) { rawRecord("filtered-$it") })
+            val tracker = AutoAdvanceTracker()
+
+            fun snapshot(
+                sourceAppend: LoadState,
+                mediatorAppend: LoadState,
+                combinedAppend: LoadState,
+            ): ProcessedTimelineSnapshot =
+                ProcessedTimelineSnapshot(
+                    sourceGeneration = 1L,
+                    entries = persistentListOf(),
+                    rawSnapshotRef = rawSnapshot,
+                    loadState =
+                        combinedLoadStates(
+                            refresh = LoadState.NotLoading(endOfPaginationReached = false),
+                            prepend = LoadState.NotLoading(endOfPaginationReached = true),
+                            append = combinedAppend,
+                            sourceAppend = sourceAppend,
+                            mediatorAppend = mediatorAppend,
+                        ),
+                )
+
+            val initial =
+                snapshot(
+                    sourceAppend = LoadState.NotLoading(endOfPaginationReached = false),
+                    mediatorAppend = LoadState.NotLoading(endOfPaginationReached = false),
+                    combinedAppend = LoadState.NotLoading(endOfPaginationReached = false),
+                )
+            assertEquals(19, tracker.nextPrefetchIndex(initial, restorationBlocking = false))
+
+            val sourceLoading =
+                snapshot(
+                    sourceAppend = LoadState.Loading,
+                    mediatorAppend = LoadState.NotLoading(endOfPaginationReached = false),
+                    combinedAppend = LoadState.Loading,
+                )
+            assertNull(tracker.nextPrefetchIndex(sourceLoading, restorationBlocking = false))
+            assertFalse(tracker.isNoGrowthStopped(sourceLoading))
+
+            val handoff =
+                snapshot(
+                    sourceAppend = LoadState.NotLoading(endOfPaginationReached = true),
+                    mediatorAppend = LoadState.NotLoading(endOfPaginationReached = false),
+                    combinedAppend = LoadState.NotLoading(endOfPaginationReached = false),
+                )
+            assertFalse(tracker.isNoGrowthStopped(handoff))
+            assertEquals(19, tracker.nextPrefetchIndex(handoff, restorationBlocking = false))
+            assertIs<PagingState.Loading<UiTimelineV2>>(
+                handoff.toPagingState(
+                    rawItems = rawItems,
+                    prefetchDistance = 1,
+                    autoAdvanceStopped = tracker.isNoGrowthStopped(handoff),
+                    onRefreshSuspend = {},
+                    onRetry = {},
+                    onItemAccessed = {},
+                ),
+            )
+
+            val mediatorLoading =
+                snapshot(
+                    sourceAppend = LoadState.NotLoading(endOfPaginationReached = true),
+                    mediatorAppend = LoadState.Loading,
+                    combinedAppend = LoadState.Loading,
+                )
+            assertFalse(tracker.isNoGrowthStopped(mediatorLoading))
+            assertNull(tracker.nextPrefetchIndex(mediatorLoading, restorationBlocking = false))
+            assertIs<PagingState.Loading<UiTimelineV2>>(
+                mediatorLoading.toPagingState(
+                    rawItems = rawItems,
+                    prefetchDistance = 1,
+                    autoAdvanceStopped = tracker.isNoGrowthStopped(mediatorLoading),
+                    onRefreshSuspend = {},
+                    onRetry = {},
+                    onItemAccessed = {},
+                ),
+            )
+
+            val mediatorNoGrowth =
+                snapshot(
+                    sourceAppend = LoadState.NotLoading(endOfPaginationReached = true),
+                    mediatorAppend = LoadState.NotLoading(endOfPaginationReached = false),
+                    combinedAppend = LoadState.NotLoading(endOfPaginationReached = false),
+                )
+            assertTrue(tracker.isNoGrowthStopped(mediatorNoGrowth))
+            assertNull(tracker.nextPrefetchIndex(mediatorNoGrowth, restorationBlocking = false))
+        }
+
+    @Test
+    fun snapshotSuccessEqualityIgnoresCallbacksAndUsesReferenceIdentity() {
+        val rawItems = PagingItems<TimelineRecord>(cached = null)
+        val post = createSamplePost(id = "post-0", text = "Post 0")
+        val rawSnapshotA = ItemSnapshotList<TimelineRecord>(0, 0, listOf(TimelineRecord.Raw(post)))
+        val rawSnapshotB = ItemSnapshotList<TimelineRecord>(0, 0, listOf(TimelineRecord.Raw(post)))
+        val loadState =
+            combinedLoadStates(
+                refresh = LoadState.NotLoading(endOfPaginationReached = false),
+                prepend = LoadState.NotLoading(endOfPaginationReached = true),
+                append = LoadState.NotLoading(endOfPaginationReached = true),
+                sourceAppend = LoadState.NotLoading(endOfPaginationReached = true),
+            )
+        val processedA =
+            ProcessedTimelineSnapshot(
+                sourceGeneration = 1L,
+                entries = persistentListOf(PresentedEntry(post, rawIndex = 0, maxCoveredRawIndex = 0)),
+                rawSnapshotRef = rawSnapshotA,
+                loadState = loadState,
+            )
+        val processedB = processedA.copy(rawSnapshotRef = rawSnapshotB)
+
+        val first =
+            processedA.toPagingState(
+                rawItems = rawItems,
+                prefetchDistance = 1,
+                autoAdvanceStopped = false,
+                onRefreshSuspend = {},
+                onRetry = {},
+                onItemAccessed = {},
+            )
+        val second =
+            processedA.toPagingState(
+                rawItems = rawItems,
+                prefetchDistance = 1,
+                autoAdvanceStopped = false,
+                onRefreshSuspend = {},
+                onRetry = {},
+                onItemAccessed = {},
+            )
+        val differentSnapshot =
+            processedB.toPagingState(
+                rawItems = rawItems,
+                prefetchDistance = 1,
+                autoAdvanceStopped = false,
+                onRefreshSuspend = {},
+                onRetry = {},
+                onItemAccessed = {},
+            )
+
+        assertEquals(first, second)
+        assertEquals(first.hashCode(), second.hashCode())
+        assertNotEquals(first, differentSnapshot)
+    }
+
+    @Test
+    fun refreshSuspendWaitsForUpdatedErrorLoadStateWhenRawSnapshotRefIsUnchanged() =
+        withMainDispatcher {
+            var generation = 0
+            val allowRefresh = CompletableDeferred<Unit>()
+            val pager =
+                Pager(
+                    config = PagingConfig(pageSize = 2, initialLoadSize = 2, enablePlaceholders = false),
+                    pagingSourceFactory = {
+                        val currentGen = ++generation
+                        object : PagingSource<String, TimelineRecord>() {
+                            override fun getRefreshKey(state: AndroidPagingState<String, TimelineRecord>): String? = null
+
+                            override suspend fun load(params: LoadParams<String>): LoadResult<String, TimelineRecord> {
+                                if (currentGen > 1) {
+                                    allowRefresh.await()
+                                    return LoadResult.Error(IllegalStateException("refresh failed"))
+                                }
+                                return LoadResult.Page(
+                                    data = listOf(rawRecord("gen-1")),
+                                    prevKey = null,
+                                    nextKey = null,
+                                )
+                            }
+                        }
+                    },
+                )
+            val rawItems = PagingItems<TimelineRecord>(cached = null)
+            val collector = launch { rawItems.collect(pager.flow) }
+            try {
+                runCurrent()
+                val gen1Snapshot = rawItems.itemSnapshotList
+                val processedSnapshots =
+                    MutableStateFlow<ProcessedTimelineSnapshot?>(
+                        ProcessedTimelineSnapshot(
+                            sourceGeneration = 1L,
+                            entries =
+                                persistentListOf(
+                                    PresentedEntry(
+                                        item = (gen1Snapshot[0] as TimelineRecord.Raw).item,
+                                        rawIndex = 0,
+                                        maxCoveredRawIndex = 0,
+                                    ),
+                                ),
+                            rawSnapshotRef = gen1Snapshot,
+                            loadState = rawItems.loadState,
+                        ),
+                    )
+
+                val refreshJob =
+                    async {
+                        withTimeout(5_000) {
+                            awaitProcessedRefresh(
+                                rawItems = rawItems,
+                                processedSnapshots = processedSnapshots,
+                            )
+                        }
+                    }
+                runCurrent()
+                assertFalse(refreshJob.isCompleted)
+
+                allowRefresh.complete(Unit)
+                runCurrent()
+                assertTrue(rawItems.itemSnapshotList === gen1Snapshot)
+                assertIs<LoadState.Error>(rawItems.loadState.source.refresh)
+                assertFalse(
+                    refreshJob.isCompleted,
+                    "Must wait for processed snapshot carrying the error loadState even when rawSnapshotRef is unchanged",
+                )
+
+                processedSnapshots.value =
+                    processedSnapshots.value!!.copy(
+                        loadState = rawItems.loadState,
+                    )
+                runCurrent()
+                assertTrue(refreshJob.isCompleted)
+                refreshJob.await()
+            } finally {
+                collector.cancelAndJoin()
+            }
         }
 
     @Test

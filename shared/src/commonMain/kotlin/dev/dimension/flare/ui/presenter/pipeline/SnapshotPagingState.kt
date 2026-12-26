@@ -44,7 +44,7 @@ internal class AutoAdvanceTracker {
         if (state.isAppendLoading()) return null
         if (!state.canAutoAdvanceAppend()) return null
         if (pending?.matches(key) != true) {
-            pending = PendingAdvance(key.sourceGeneration, key.rawSize, sawLoading = false)
+            pending = PendingAdvance(key.sourceGeneration, key.rawSize)
         }
         return rawItems.lastIndex
     }
@@ -53,6 +53,7 @@ internal class AutoAdvanceTracker {
         sync(snapshot)
         val rawItems = snapshot.rawSnapshotRef
         if (snapshot.entries.isNotEmpty() || rawItems.isEmpty()) return false
+        if (snapshot.toPagingSnapshot().isAppendLoading()) return false
         return stoppedKey == SnapshotKey(snapshot.sourceGeneration, rawItems.size)
     }
 
@@ -82,15 +83,33 @@ internal class AutoAdvanceTracker {
             return
         }
         if (currentPending == null) return
+        val sourceAppend = state.source.append
+        val mediatorAppend = state.mediator?.append
+        val sourceIsLoading = sourceAppend is LoadState.Loading
+        val mediatorIsLoading = mediatorAppend is LoadState.Loading
+        val sourceHasMore = sourceAppend is LoadState.NotLoading && !sourceAppend.endOfPaginationReached
+        val mediatorHasMore = mediatorAppend is LoadState.NotLoading && !mediatorAppend.endOfPaginationReached
+        if (sourceIsLoading || mediatorIsLoading) {
+            stoppedKey = null
+            pending =
+                currentPending.copy(
+                    sourceSawLoading = sourceIsLoading || (currentPending.sourceSawLoading && sourceHasMore),
+                    mediatorSawLoading = mediatorIsLoading || (currentPending.mediatorSawLoading && mediatorHasMore),
+                )
+            return
+        }
         if (state.isAppendLoading()) {
-            if (!currentPending.sawLoading) {
-                pending = currentPending.copy(sawLoading = true)
-            }
-        } else if (currentPending.sawLoading && state.canAutoAdvanceAppend()) {
+            return
+        }
+        val sourceStalled = currentPending.sourceSawLoading && sourceHasMore
+        val mediatorStalled = currentPending.mediatorSawLoading && mediatorHasMore
+        if (sourceStalled || mediatorStalled) {
             stoppedKey = key
             pending = null
-        } else if (!state.canAutoAdvanceAppend()) {
+        } else if (!sourceHasMore && !mediatorHasMore) {
             pending = null
+        } else if (currentPending.sourceSawLoading || currentPending.mediatorSawLoading) {
+            pending = currentPending.copy(sourceSawLoading = false, mediatorSawLoading = false)
         }
     }
 
@@ -111,7 +130,8 @@ internal class AutoAdvanceTracker {
     private data class PendingAdvance(
         val sourceGeneration: Long,
         val rawSize: Int,
-        val sawLoading: Boolean,
+        val sourceSawLoading: Boolean = false,
+        val mediatorSawLoading: Boolean = false,
     ) {
         fun matches(key: SnapshotKey): Boolean = sourceGeneration == key.sourceGeneration && rawSize == key.rawSize
     }
@@ -181,13 +201,18 @@ internal suspend fun awaitProcessedRefresh(
     processedSnapshots: StateFlow<ProcessedTimelineSnapshot?>,
 ) {
     rawItems.refreshSuspend()
-    val refreshedSnapshot = withContext(Dispatchers.Main.immediate) { rawItems.itemSnapshotList }
+    val (refreshedSnapshot, refreshedLoadState) =
+        withContext(Dispatchers.Main.immediate) {
+            rawItems.itemSnapshotList to rawItems.loadState
+        }
     processedSnapshots.first { processed ->
-        processed != null &&
-            (
-                processed.rawSnapshotRef === refreshedSnapshot ||
-                    (rawItems.itemSnapshotList !== refreshedSnapshot && processed.rawSnapshotRef === rawItems.itemSnapshotList)
-            )
+        if (processed == null) return@first false
+        val (latestSnapshot, latestLoadState) =
+            withContext(Dispatchers.Main.immediate) {
+                rawItems.itemSnapshotList to rawItems.loadState
+            }
+        (processed.rawSnapshotRef === refreshedSnapshot && processed.loadState == refreshedLoadState) ||
+            (processed.rawSnapshotRef === latestSnapshot && processed.loadState == latestLoadState)
     }
 }
 

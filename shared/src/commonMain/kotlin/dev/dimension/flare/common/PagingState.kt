@@ -156,7 +156,7 @@ public sealed class PagingState<T> {
         }
 
         @Immutable
-        internal data class SnapshotSuccess<T : Any>(
+        internal class SnapshotSuccess<T : Any>(
             private val items: ImmutableList<T>,
             val snapshotIdentity: Any,
             private val isCurrentSnapshot: () -> Boolean,
@@ -196,6 +196,25 @@ public sealed class PagingState<T> {
 
             override fun itemContentType(contentType: ((item: T) -> Any?)?): (index: Int) -> Any? =
                 { index -> contentType?.let { items.getOrNull(index)?.let(it) } }
+
+            override fun equals(other: Any?): Boolean {
+                if (this === other) return true
+                if (other !is SnapshotSuccess<*>) return false
+                return snapshotIdentity === other.snapshotIdentity &&
+                    isRefreshing == other.isRefreshing &&
+                    appendState == other.appendState &&
+                    sourceAppendState == other.sourceAppendState &&
+                    items == other.items
+            }
+
+            override fun hashCode(): Int {
+                // Exclude snapshotIdentity so equals/hashCode holds for reference-identity tokens without O(N) list hashing.
+                var result = items.hashCode()
+                result = 31 * result + isRefreshing.hashCode()
+                result = 31 * result + appendState.hashCode()
+                result = 31 * result + sourceAppendState.hashCode()
+                return result
+            }
         }
     }
 }
