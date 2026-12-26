@@ -14,6 +14,11 @@ import AppKit
 // Hoists @ScaledMetric, @Environment reads to a single place
 // instead of duplicating them in every child view instance.
 
+public nonisolated enum StatusActionsRowStyle: Equatable, Sendable {
+    case timeline
+    case centeredPill(spacing: CGFloat = 20)
+}
+
 public struct StatusActionsView: View {
     @Environment(\.timelineAppearance.postActionStyle) private var postActionStyle
     @Environment(\.timelineAppearance.showNumbers) private var showNumbers
@@ -31,7 +36,15 @@ public struct StatusActionsView: View {
     private let applyPostActionLayout: Bool
     private let topPadding: CGFloat
     private let postKey: String?
+    private let rowStyle: StatusActionsRowStyle
     @Environment(\.displayScale) private var displayScale
+
+    public static func visibleNonDividerActions(from actions: [ActionMenu]) -> [ActionMenu] {
+        actions.filter { action in
+            if case .divider = onEnum(of: action) { return false }
+            return true
+        }
+    }
 
     public init(
         data: [ActionMenu],
@@ -40,7 +53,8 @@ public struct StatusActionsView: View {
         applyPostActionLayout: Bool = true,
         topPadding: CGFloat = 0,
         isDetail: Bool = false,
-        postKey: String? = nil
+        postKey: String? = nil,
+        rowStyle: StatusActionsRowStyle = .timeline
     ) {
         self.data = data
         self.useText = useText
@@ -48,29 +62,41 @@ public struct StatusActionsView: View {
         self.applyPostActionLayout = applyPostActionLayout
         self.topPadding = topPadding
         self.postKey = postKey
+        self.rowStyle = rowStyle
     }
 
     public var body: some View {
         Group {
             let metrics = StatusActionLayoutMetrics(fontSize: bodyFontSize, scale: displayScale, isPostAction: !useText)
-            let actions = resolvedData.filter { action in
-                if case .divider = onEnum(of: action) { return useText }
-                return true
-            }
+            let actions = useText ? resolvedData : Self.visibleNonDividerActions(from: resolvedData)
             if useText {
                 ForEach(0..<actions.count, id: \.self) { index in
                     StatusActionView(data: actions[index], useText: true, isFixedWidth: false,
                                      metrics: metrics, showNumbers: showNumbers, openURL: openURL)
                 }
             } else if !actions.isEmpty {
-                let isStretched = postActionStyle == .stretch && allowSpacer
-                StatusActionRowLayout(metrics: metrics, style: postActionStyle, allowSpacer: allowSpacer,
-                                      lastHasNumber: hasTrailingCount(actions)) {
-                    ForEach(0..<actions.count, id: \.self) { index in
-                        StatusActionView(data: actions[index], useText: false,
-                                         isFixedWidth: !isStretched && postActionFixedWidth && index != actions.count - 1,
-                                         metrics: metrics, showNumbers: showNumbers, openURL: openURL,
-                                         animationIdentity: animationIdentity(for: actions[index], position: index))
+                Group {
+                    switch rowStyle {
+                    case .timeline:
+                        let isStretched = postActionStyle == .stretch && allowSpacer
+                        StatusActionRowLayout(metrics: metrics, style: postActionStyle, allowSpacer: allowSpacer,
+                                              lastHasNumber: hasTrailingCount(actions)) {
+                            ForEach(0..<actions.count, id: \.self) { index in
+                                StatusActionView(data: actions[index], useText: false,
+                                                 isFixedWidth: !isStretched && postActionFixedWidth && index != actions.count - 1,
+                                                 metrics: metrics, showNumbers: showNumbers, openURL: openURL,
+                                                 animationIdentity: animationIdentity(for: actions[index], position: index))
+                            }
+                        }
+                    case .centeredPill(let spacing):
+                        StatusActionCenteredPillLayout(spacing: spacing) {
+                            ForEach(0..<actions.count, id: \.self) { index in
+                                StatusActionView(data: actions[index], useText: false,
+                                                 isFixedWidth: false,
+                                                 metrics: metrics, showNumbers: showNumbers, openURL: openURL,
+                                                 animationIdentity: animationIdentity(for: actions[index], position: index))
+                            }
+                        }
                     }
                 }
                 .font(.system(size: metrics.fontSize))
@@ -588,6 +614,90 @@ private struct StatusActionRowLayout: Layout {
             let frame = frames[index]
             subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), anchor: .topLeading,
                           proposal: ProposedViewSize(frame.size))
+        }
+    }
+}
+
+struct StatusActionCenteredPillLayout: Layout {
+    let spacing: CGFloat
+
+    static func resolvedFrames(
+        in bounds: CGRect,
+        naturalSizes: [CGSize],
+        spacing: CGFloat
+    ) -> [CGRect] {
+        guard !naturalSizes.isEmpty else { return [] }
+        let gapCount = CGFloat(max(naturalSizes.count - 1, 0))
+        let minIconSlot = StatusActionLayoutMetrics.iconWidth + StatusActionLayoutMetrics.padding * 2
+        let naturalWidths = naturalSizes.map(\.width)
+        let minimumWidths = naturalWidths.map { min($0, minIconSlot) }
+        let naturalSum = naturalWidths.reduce(0, +)
+        let minimumSum = minimumWidths.reduce(0, +)
+        let preferredTotal = naturalSum + gapCount * spacing
+
+        let effectiveSpacing: CGFloat
+        let widths: [CGFloat]
+
+        if preferredTotal <= bounds.width {
+            effectiveSpacing = spacing
+            widths = naturalWidths
+        } else {
+            let minGap: CGFloat = 4
+            if gapCount > 0, naturalSum + minGap * gapCount <= bounds.width {
+                effectiveSpacing = max(minGap, (bounds.width - naturalSum) / gapCount)
+                widths = naturalWidths
+            } else {
+                let candidateGap: CGFloat
+                if gapCount > 0 {
+                    candidateGap = minimumSum + minGap * gapCount <= bounds.width
+                        ? minGap
+                        : max(0, (bounds.width - minimumSum) / gapCount)
+                } else {
+                    candidateGap = 0
+                }
+                effectiveSpacing = candidateGap
+                let available = max(bounds.width - effectiveSpacing * gapCount, 0)
+                if available >= minimumSum {
+                    let flexible = max(naturalSum - minimumSum, 0)
+                    let factor = flexible > 0 ? max(0, min(1, (available - minimumSum) / flexible)) : 0
+                    widths = zip(naturalWidths, minimumWidths).map { $0.1 + ($0.0 - $0.1) * factor }
+                } else {
+                    let scale = minimumSum > 0 ? available / minimumSum : 0
+                    widths = minimumWidths.map { $0 * scale }
+                }
+            }
+        }
+
+        let placedTotal = widths.reduce(0, +) + effectiveSpacing * gapCount
+        var currentX = bounds.minX + max((bounds.width - placedTotal) / 2, 0)
+        return widths.enumerated().map { index, width in
+            let height = naturalSizes[index].height
+            let y = bounds.minY + (bounds.height - height) / 2
+            let frame = CGRect(x: currentX, y: y, width: width, height: height)
+            currentX += width + effectiveSpacing
+            return frame
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let gaps = CGFloat(max(sizes.count - 1, 0)) * spacing
+        let naturalWidth = sizes.reduce(CGFloat.zero) { $0 + $1.width } + gaps
+        let height = sizes.map(\.height).max() ?? 0
+        if let proposedWidth = proposal.width, proposedWidth.isFinite {
+            return CGSize(width: min(naturalWidth, proposedWidth), height: height)
+        }
+        return CGSize(width: naturalWidth, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let frames = Self.resolvedFrames(in: bounds, naturalSizes: sizes, spacing: spacing)
+        for (index, subview) in subviews.enumerated() {
+            let frame = frames[index]
+            subview.place(at: frame.origin, anchor: .topLeading, proposal: ProposedViewSize(frame.size))
         }
     }
 }

@@ -14,16 +14,24 @@ public nonisolated enum MangaChapterRowStyle: Equatable, Sendable {
     case listPlain
 }
 
+public nonisolated enum MangaBackdropStyle: Equatable, Sendable {
+    case standard
+    case atmospheric
+}
+
 public struct MangaBlurredCoverBackdropView: View {
     public let cover: UiMediaImage?
     public let targetBackgroundColor: Color
+    public let style: MangaBackdropStyle
 
     public init(
         cover: UiMediaImage?,
-        targetBackgroundColor: Color = .flareSystemGroupedBackground
+        targetBackgroundColor: Color = .flareSystemGroupedBackground,
+        style: MangaBackdropStyle = .standard
     ) {
         self.cover = cover
         self.targetBackgroundColor = targetBackgroundColor
+        self.style = style
     }
 
     public var body: some View {
@@ -34,11 +42,23 @@ public struct MangaBlurredCoverBackdropView: View {
                 if let cover {
                     NetworkImage(data: cover, placeholder: cover.preview, contentMode: .fill)
                         .frame(width: max(proxy.size.width, 1), height: max(proxy.size.height, 1))
-                        .scaleEffect(1.18)
-                        .blur(radius: 28)
+                        .scaleEffect(style == .atmospheric ? 1.25 : 1.18)
+                        .saturation(style == .atmospheric ? 1.15 : 1.0)
+                        .blur(radius: style == .atmospheric ? 40 : 28)
                         .overlay {
-                            targetBackgroundColor.opacity(0.42)
+                            targetBackgroundColor.opacity(style == .atmospheric ? 0.34 : 0.42)
                         }
+                } else if style == .atmospheric {
+                    RadialGradient(
+                        stops: [
+                            .init(color: Color.accentColor.opacity(0.20), location: 0.0),
+                            .init(color: Color.accentColor.opacity(0.08), location: 0.45),
+                            .init(color: targetBackgroundColor, location: 1.0),
+                        ],
+                        center: .top,
+                        startRadius: 10,
+                        endRadius: max(proxy.size.width, proxy.size.height) * 0.95
+                    )
                 } else {
                     LinearGradient(
                         colors: [
@@ -51,15 +71,28 @@ public struct MangaBlurredCoverBackdropView: View {
                     )
                 }
 
-                LinearGradient(
-                    stops: [
-                        .init(color: targetBackgroundColor.opacity(0.08), location: 0.0),
-                        .init(color: targetBackgroundColor.opacity(0.56), location: 0.62),
-                        .init(color: targetBackgroundColor, location: 1.0),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+                if style == .atmospheric {
+                    LinearGradient(
+                        stops: [
+                            .init(color: targetBackgroundColor.opacity(0.04), location: 0.0),
+                            .init(color: targetBackgroundColor.opacity(0.28), location: 0.38),
+                            .init(color: targetBackgroundColor.opacity(0.78), location: 0.76),
+                            .init(color: targetBackgroundColor, location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                } else {
+                    LinearGradient(
+                        stops: [
+                            .init(color: targetBackgroundColor.opacity(0.08), location: 0.0),
+                            .init(color: targetBackgroundColor.opacity(0.56), location: 0.62),
+                            .init(color: targetBackgroundColor, location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
             .clipped()
@@ -134,6 +167,30 @@ public enum MangaDetailFormatting {
             "manga_detail_start_chapter",
             fallback: "Read: %@",
             arguments: [target.chapterTitle]
+        )
+    }
+
+    public static func compactPrimaryReadButtonTitle(for target: PrimaryReadTarget) -> String {
+        if target.isContinue {
+            return FlareAppleUILocalization.string(
+                "manga_detail_continue",
+                fallback: "Continue"
+            )
+        }
+        return FlareAppleUILocalization.string(
+            "manga_detail_read",
+            fallback: "Read"
+        )
+    }
+
+    public static func readProgressSummary(readCount: Int, totalCount: Int) -> String? {
+        guard totalCount > 1, readCount > 0 else {
+            return nil
+        }
+        return FlareAppleUILocalization.string(
+            "manga_detail_read_progress",
+            fallback: "%1$lld / %2$lld read",
+            arguments: [Int64(readCount), Int64(totalCount)]
         )
     }
 }

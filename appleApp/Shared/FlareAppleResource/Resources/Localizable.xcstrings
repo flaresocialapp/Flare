@@ -229162,6 +229162,14 @@
       "zh-Hant": { "stringUnit": { "state": "translated", "value": "開始閱讀" } }
     }
   },
+  "manga_detail_continue": {
+    "localizations": {
+      "en": { "stringUnit": { "state": "translated", "value": "Continue" } },
+      "ja": { "stringUnit": { "state": "translated", "value": "続ける" } },
+      "zh-Hans": { "stringUnit": { "state": "translated", "value": "继续" } },
+      "zh-Hant": { "stringUnit": { "state": "translated", "value": "繼續" } }
+    }
+  },
   "manga_detail_start_chapter": {
     "localizations": {
       "en": { "stringUnit": { "state": "translated", "value": "Read: %@" } },
@@ -229248,6 +229256,14 @@
       "ja": { "stringUnit": { "state": "translated", "value": "%1$lld / %2$lld ページ" } },
       "zh-Hans": { "stringUnit": { "state": "translated", "value": "第 %1$lld / %2$lld 页" } },
       "zh-Hant": { "stringUnit": { "state": "translated", "value": "第 %1$lld / %2$lld 頁" } }
+    }
+  },
+  "manga_detail_read_progress": {
+    "localizations": {
+      "en": { "stringUnit": { "state": "translated", "value": "%1$lld / %2$lld read" } },
+      "ja": { "stringUnit": { "state": "translated", "value": "%1$lld / %2$lld 話既読" } },
+      "zh-Hans": { "stringUnit": { "state": "translated", "value": "已读 %1$lld / %2$lld 话" } },
+      "zh-Hant": { "stringUnit": { "state": "translated", "value": "已讀 %1$lld / %2$lld 話" } }
     }
   },
   "manga_detail_empty_chapters": {
