@@ -60,11 +60,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToByteArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.protobuf.ProtoBuf
+import kotlinx.serialization.protobuf.ProtoNumber
 import okio.Path
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -593,6 +595,94 @@ class LegacyProtoMigrationsTest {
             }
             assertTrue(bridge.exists("platform_oauth_pending.pb"))
         }
+
+    @Test
+    fun stripsDeprecatedAiConfigTombstonesAndPrunesEmptyAiConfig() =
+        runTest {
+            val legacyApp =
+                LegacyAppSettingsWithTombstones(
+                    aiConfig =
+                        LegacyAiConfigWithTombstones(
+                            translation = true,
+                            tldr = false,
+                            preTranslation = true,
+                        ),
+                    language = "ja",
+                )
+            seedPb("app_settings.pb", ProtoBuf.encodeToByteArray(legacyApp))
+
+            val documentStore =
+                createDocumentStore(
+                    fileName = "settings.toml",
+                    migrations = listOf(SettingsLegacyMigration(bridge)),
+                )
+            val doc = documentStore.data.first()
+            val appObj = assertIs<JsonObject>(doc.root["app"])
+            assertEquals(JsonPrimitive("ja"), appObj["language"])
+            assertFalse("aiConfig" in appObj)
+
+            val rawToml = fileStorage.read(fileStorage.dataStoreFile("settings.toml")).decodeToString()
+            assertFalse(rawToml.contains("[app.aiConfig]"))
+            assertFalse(rawToml.contains("translation"))
+            assertFalse(rawToml.contains("preTranslation"))
+            assertFalse(bridge.exists("app_settings.pb"))
+        }
+
+    @Test
+    fun stripsDeprecatedAiConfigTombstonesWhileKeepingActiveAiConfigFields() =
+        runTest {
+            val legacyApp =
+                LegacyAppSettingsWithTombstones(
+                    aiConfig =
+                        LegacyAiConfigWithTombstones(
+                            translation = true,
+                            tldr = true,
+                            preTranslation = true,
+                        ),
+                )
+            seedPb("app_settings.pb", ProtoBuf.encodeToByteArray(legacyApp))
+
+            val documentStore =
+                createDocumentStore(
+                    fileName = "settings.toml",
+                    migrations = listOf(SettingsLegacyMigration(bridge)),
+                )
+            val doc = documentStore.data.first()
+            val aiConfigObj = assertIs<JsonObject>(doc.root["app"]?.jsonObject?.get("aiConfig"))
+            assertEquals(JsonPrimitive(true), aiConfigObj["tldr"])
+            assertFalse("translation" in aiConfigObj)
+            assertFalse("preTranslation" in aiConfigObj)
+            assertTrue(
+                SectionDataStore(documentStore, appCodec)
+                    .data
+                    .first()
+                    .aiConfig
+                    .tldr,
+            )
+
+            val rawToml = fileStorage.read(fileStorage.dataStoreFile("settings.toml")).decodeToString()
+            assertFalse(rawToml.contains("translation"))
+            assertFalse(rawToml.contains("preTranslation"))
+            assertFalse(bridge.exists("app_settings.pb"))
+        }
+
+    @Serializable
+    private data class LegacyAppSettingsWithTombstones(
+        @ProtoNumber(2)
+        val aiConfig: LegacyAiConfigWithTombstones = LegacyAiConfigWithTombstones(),
+        @ProtoNumber(3)
+        val language: String = "",
+    )
+
+    @Serializable
+    private data class LegacyAiConfigWithTombstones(
+        @ProtoNumber(1)
+        val translation: Boolean = false,
+        @ProtoNumber(2)
+        val tldr: Boolean = false,
+        @ProtoNumber(6)
+        val preTranslation: Boolean = false,
+    )
 
     private suspend fun seedPb(
         name: String,
