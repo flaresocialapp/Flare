@@ -35,6 +35,7 @@ import dev.dimension.flare.data.database.cache.CacheDatabase
 import dev.dimension.flare.data.database.cache.model.TranslationDisplayOptions
 import dev.dimension.flare.data.datasource.microblog.offsetPagingConfig
 import dev.dimension.flare.data.datasource.microblog.paging.CacheableRemoteLoader
+import dev.dimension.flare.data.datasource.microblog.paging.GapLoader
 import dev.dimension.flare.data.datasource.microblog.paging.HomeTimelineRefreshSessions
 import dev.dimension.flare.data.datasource.microblog.paging.ItemAccessObserver
 import dev.dimension.flare.data.datasource.microblog.paging.NotSupportRemoteLoader
@@ -43,6 +44,7 @@ import dev.dimension.flare.data.datasource.microblog.paging.OffsetFromStartPagin
 import dev.dimension.flare.data.datasource.microblog.paging.PostContextLoader
 import dev.dimension.flare.data.datasource.microblog.paging.PostContextRemoteMediator
 import dev.dimension.flare.data.datasource.microblog.paging.RemoteLoader
+import dev.dimension.flare.data.datasource.microblog.paging.SharedHomeCacheResolver
 import dev.dimension.flare.data.datasource.microblog.paging.TimelineDbPageCache
 import dev.dimension.flare.data.datasource.microblog.paging.TimelineDbPageLoader
 import dev.dimension.flare.data.datasource.microblog.paging.TimelinePageItem
@@ -54,7 +56,6 @@ import dev.dimension.flare.data.datastore.AppDataStore
 import dev.dimension.flare.data.model.tab.TimelineFilterConfig
 import dev.dimension.flare.data.model.tab.TimelinePostContent
 import dev.dimension.flare.data.model.tab.TimelinePostKind
-import dev.dimension.flare.data.model.tab.TimelinePresenterFactory
 import dev.dimension.flare.data.plugin.TimelineProcessorService
 import dev.dimension.flare.data.plugin.timelineProcessorServiceOrNull
 import dev.dimension.flare.data.repository.KeywordFilterPattern
@@ -64,6 +65,7 @@ import dev.dimension.flare.data.repository.MxgaRepository
 import dev.dimension.flare.data.repository.SettingsRepository
 import dev.dimension.flare.data.translation.PreTranslationService
 import dev.dimension.flare.data.translation.TranslationSettingsSupport
+import dev.dimension.flare.di.koinGet
 import dev.dimension.flare.di.koinInject
 import dev.dimension.flare.model.PlatformRegistry
 import dev.dimension.flare.model.ReferenceType
@@ -94,7 +96,6 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.update
@@ -120,8 +121,18 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
     private val preTranslationService: PreTranslationService by koinInject()
     private val settingsRepository: SettingsRepository by koinInject()
     private val appDatabase: AppDatabase by koinInject()
-    private val timelinePresenterFactory: TimelinePresenterFactory by koinInject()
     private val refreshSessions: HomeTimelineRefreshSessions by koinInject()
+    private val sharedHomeCacheResolver: SharedHomeCacheResolver by lazy {
+        runCatching { koinGet<SharedHomeCacheResolver>() }.getOrElse {
+            SharedHomeCacheResolver(
+                settingsRepository = settingsRepository,
+                appDatabase = appDatabase,
+                platformRegistry = platformRegistry,
+                timelineResolver = settingsRepository.timelineResolver,
+                refreshSessions = refreshSessions,
+            )
+        }
+    }
     private val mxgaRepository: MxgaRepository by koinInject()
     private val platformRegistry: PlatformRegistry by koinInject()
 
@@ -140,7 +151,7 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
     private val contextMediator = MutableStateFlow<PostContextRemoteMediator?>(null)
     private val appScope: CoroutineScope by koinInject()
     private val viewport = MutableStateFlow<TimelineViewport?>(null)
-    private val homeMediator = MutableStateFlow<TimelineRemoteMediator?>(null)
+    private val homeMediator = MutableStateFlow<GapLoader?>(null)
     private val pendingAccessObserver = AtomicReference<ItemAccessObserver?>(null)
     private val activeAccessObserver = AtomicReference<ItemAccessObserver?>(null)
     private val gapActivity = MutableStateFlow<Map<String, LoadState>>(emptyMap())
@@ -331,9 +342,7 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
                         preTranslationService = preTranslationService,
                         notifyError = notifyError,
                         retainHistory = if (isHomeTimeline) rememberPosition else null,
-                        retainedHome = {
-                            if (isDetailList) null else retainedHomeMediator(loader, allowLongText, notifyError)
-                        },
+                        sharedHomeResolverProvider = if (isDetailList || isHomeTimeline) null else ({ sharedHomeCacheResolver }),
                         forceInitialRefresh = isDetailList,
                         accountKeys = sourceAccounts,
                         refreshSession =
@@ -350,7 +359,7 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
                         },
                     )
                 }
-            homeMediator.value = mediator
+            homeMediator.value = mediator as? GapLoader
             val reading =
                 if (rememberPosition) {
                     TimelineViewport(
@@ -425,47 +434,9 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
             }
         }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun retainedHomeMediator(
-        loader: CacheableRemoteLoader<UiTimelineV2>,
-        allowLongText: Boolean,
-        notifyError: (Throwable) -> Unit,
-    ): TimelineRemoteMediator? {
-        if (!settingsRepository.appSettings.first().rememberHomeTimelinePosition) return null
-        // Resolve shared-cache ownership only on a remote write; ordinary cache reads never wait for it.
-        return settingsRepository.homeTimelineTabs
-            .combine(appDatabase.accountDao().allAccounts()) { tabs, accounts ->
-                tabs to accounts.filter { platformRegistry.get(it.platformId) != null }.map { it.account_key }.toSet()
-            }.mapLatest { (tabs, accounts) ->
-                for (tab in tabs) {
-                    try {
-                        val home = timelinePresenterFactory.create(tab, isHomeTimeline = true)
-                        if (!accounts.containsAll(home.sourceAccounts)) continue
-                        val source = home.loader.first()
-                        if (source is CacheableRemoteLoader<*> && source.pagingKey == loader.pagingKey) {
-                            return@mapLatest TimelineRemoteMediator(
-                                loader = loader,
-                                database = database,
-                                allowLongText = allowLongText,
-                                preTranslationService = preTranslationService,
-                                notifyError = notifyError,
-                                retainHistory = true,
-                                accountKeys = home.sourceAccounts,
-                                refreshSession = refreshSessions.forTimeline(tab.id, loader.pagingKey),
-                            )
-                        }
-                    } catch (exception: Exception) {
-                        if (exception is CancellationException) throw exception
-                        // A broken Home configuration must not block unrelated timelines.
-                    }
-                }
-                null
-            }.first()
-    }
-
     private fun loadGap(
         gap: UiTimelineV2.Gap,
-        mediator: TimelineRemoteMediator?,
+        mediator: GapLoader?,
         scope: CoroutineScope,
         onInserted: (List<String>) -> Unit,
     ) {

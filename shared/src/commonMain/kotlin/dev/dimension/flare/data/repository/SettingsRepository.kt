@@ -57,7 +57,7 @@ import kotlin.native.HiddenFromObjC
 public class SettingsRepository internal constructor(
     private val fileStorage: FileStorage,
     private val appDataStore: AppDataStore,
-    private val timelineResolver: TimelineResolver,
+    internal val timelineResolver: TimelineResolver,
     private val cacheDatabase: CacheDatabase,
 ) {
     private val appearanceBagStore by lazy {
