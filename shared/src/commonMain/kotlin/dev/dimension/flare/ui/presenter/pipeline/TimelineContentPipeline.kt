@@ -78,10 +78,21 @@ internal data class TimelinePipelineProfile(
     }
 }
 
-internal data class ObservedTimelineItems(
+internal class ObservedTimelineItems(
     val source: List<UiTimelineV2>,
     val items: ImmutableList<UiTimelineV2>,
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ObservedTimelineItems) return false
+        return source === other.source && items == other.items
+    }
+
+    override fun hashCode(): Int {
+        // Exclude source so equals/hashCode holds for reference-identity tokens without O(N) list hashing.
+        return items.hashCode()
+    }
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class TimelineContentPipeline(

@@ -2,6 +2,7 @@ package dev.dimension.flare.ui.presenter.pipeline
 
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.room3.Room
 import app.cash.molecule.RecompositionMode
 import app.cash.molecule.moleculeFlow
@@ -35,6 +36,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,6 +58,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -320,6 +326,229 @@ class TimelineDetailPagingTest {
             } finally {
                 scope.coroutineContext.job.cancelAndJoin()
                 cacheDb.close()
+                stopKoin()
+                Dispatchers.resetMain()
+                main.close()
+            }
+        }
+
+    @Test
+    fun observedTimelineItemsEqualityUsesSourceReferenceIdentityAndItemEquality() {
+        val post = createSamplePost(id = "focal", text = "v1")
+        val otherPost = createSamplePost(id = "other", text = "v2")
+        val sourceA = listOf(post)
+        val sourceC = listOf(post)
+        assertEquals(sourceA, sourceC)
+        assertNotSame(sourceA, sourceC)
+
+        val items = persistentListOf(post)
+        val obsA = ObservedTimelineItems(source = sourceA, items = items)
+        val obsSameSourceEqualItems = ObservedTimelineItems(source = sourceA, items = persistentListOf(post))
+        val obsDifferentSourceEqualItems = ObservedTimelineItems(source = sourceC, items = items)
+        val obsSameSourceDifferentItems = ObservedTimelineItems(source = sourceA, items = persistentListOf(otherPost))
+
+        assertEquals(obsA, obsSameSourceEqualItems)
+        assertEquals(obsA.hashCode(), obsSameSourceEqualItems.hashCode())
+        assertNotEquals(obsA, obsDifferentSourceEqualItems)
+        assertEquals(obsA.hashCode(), obsDifferentSourceEqualItems.hashCode())
+        assertNotEquals(obsA, obsSameSourceDifferentItems)
+    }
+
+    @Test
+    fun rememberBoundTimelineItemsRebindsAfterSameValueSourceReferenceChange() =
+        runBlocking {
+            val main = Executors.newSingleThreadExecutor { Thread(it, "detail-paging-ref-change-test") }.asCoroutineDispatcher()
+            Dispatchers.setMain(main)
+            val scope = CoroutineScope(main + SupervisorJob())
+            startKoin {
+                modules(
+                    module {
+                        testSingle<PlatformFormatter> { TestFormatter() }
+                    },
+                )
+            }
+            try {
+                withContext(main) {
+                    withTimeout(10_000) {
+                        val parent = createSamplePost(id = "parent", text = "parent")
+                        val postV1 = createSamplePost(id = "focal", text = "v1")
+                        val service = CountingProcessorService()
+                        val pipeline = TimelinePipelineFactory.createPluginOverlayOnly(service)
+
+                        val currentState = mutableStateOf<UiState<UiTimelineV2>>(UiState.Success(postV1))
+                        val headerState = mutableStateOf<ImmutableList<UiTimelineV2>>(persistentListOf(parent))
+                        val latest = MutableStateFlow<Pair<UiState<UiTimelineV2>, ImmutableList<UiTimelineV2>>?>(null)
+                        val sawLoading = MutableStateFlow(false)
+                        val reboundAfterLoading = MutableStateFlow<Pair<UiState<UiTimelineV2>, ImmutableList<UiTimelineV2>>?>(null)
+
+                        scope.launch {
+                            moleculeFlow(RecompositionMode.Immediate) {
+                                rememberBoundTimelineItems(currentState.value, headerState.value, pipeline)
+                            }.collect { pair ->
+                                if (!sawLoading.value && pair.first is UiState.Loading) {
+                                    sawLoading.value = true
+                                    currentState.value = UiState.Success(postV1)
+                                } else if (
+                                    sawLoading.value &&
+                                    pair.first.takeSuccess()?.statusKey == postV1.statusKey &&
+                                    pair.first
+                                        .takeSuccess()
+                                        ?.contentPostOrNull()
+                                        ?.pluginWidgets
+                                        ?.map { it.id } == listOf("focal-card") &&
+                                    pair.second[0]
+                                        .contentPostOrNull()
+                                        ?.pluginWidgets
+                                        ?.map { it.id } == listOf("parent-card")
+                                ) {
+                                    reboundAfterLoading.value = pair
+                                }
+                                latest.value = pair
+                            }
+                        }
+
+                        service.emitCards(parent, listOf(card("parent-card")))
+                        service.emitCards(postV1, listOf(card("focal-card")))
+
+                        latest
+                            .filterNotNull()
+                            .first { (current, header) ->
+                                current
+                                    .takeSuccess()
+                                    ?.contentPostOrNull()
+                                    ?.pluginWidgets
+                                    ?.map { it.id } == listOf("focal-card") &&
+                                    header[0]
+                                        .contentPostOrNull()
+                                        ?.pluginWidgets
+                                        ?.map { it.id } == listOf("parent-card")
+                            }
+
+                        currentState.value = UiState.Loading()
+                        sawLoading.first { it }
+                        val rebound = reboundAfterLoading.filterNotNull().first()
+                        assertEquals(
+                            listOf("focal-card"),
+                            rebound.first
+                                .takeSuccess()
+                                ?.contentPostOrNull()
+                                ?.pluginWidgets
+                                ?.map { it.id },
+                        )
+                        assertEquals(
+                            listOf("parent-card"),
+                            rebound.second[0]
+                                .contentPostOrNull()
+                                ?.pluginWidgets
+                                ?.map { it.id },
+                        )
+                    }
+                }
+            } finally {
+                scope.coroutineContext.job.cancelAndJoin()
+                stopKoin()
+                Dispatchers.resetMain()
+                main.close()
+            }
+        }
+
+    @Test
+    fun collectAsStateAcceptsSameValueNewSourceAfterConflatedIntermediate() =
+        runBlocking {
+            val main = Executors.newSingleThreadExecutor { Thread(it, "detail-paging-conflated-ref-test") }.asCoroutineDispatcher()
+            Dispatchers.setMain(main)
+            val scope = CoroutineScope(main + SupervisorJob())
+            startKoin {
+                modules(
+                    module {
+                        testSingle<PlatformFormatter> { TestFormatter() }
+                    },
+                )
+            }
+            try {
+                withContext(main) {
+                    withTimeout(10_000) {
+                        val parent = createSamplePost(id = "parent", text = "parent")
+                        val postV1 = createSamplePost(id = "focal", text = "v1")
+                        val transientPost = createSamplePost(id = "transient", text = "transient")
+                        val service = CountingProcessorService()
+                        val pipeline = TimelinePipelineFactory.createPluginOverlayOnly(service)
+
+                        val sourceA = listOf<UiTimelineV2>(postV1, parent)
+                        val sourceB = listOf<UiTimelineV2>(transientPost, parent)
+                        val sourceC = listOf<UiTimelineV2>(postV1, parent)
+                        assertEquals(sourceA, sourceC)
+                        assertNotSame(sourceA, sourceC)
+
+                        val itemsFlow =
+                            MutableSharedFlow<List<UiTimelineV2>>(
+                                replay = 1,
+                                onBufferOverflow = BufferOverflow.DROP_OLDEST,
+                            ).also { it.tryEmit(sourceA) }
+                        val latest = MutableStateFlow<ObservedTimelineItems?>(null)
+
+                        scope.launch {
+                            moleculeFlow(RecompositionMode.Immediate) {
+                                val observed by pipeline
+                                    .observeItemsWithSource(itemsFlow, dispatcher = Dispatchers.Main.immediate)
+                                    .collectAsState(
+                                        initial =
+                                            ObservedTimelineItems(
+                                                source = sourceA,
+                                                items = sourceA.toImmutableList(),
+                                            ),
+                                    )
+                                observed
+                            }.collect { observed ->
+                                latest.value = observed
+                            }
+                        }
+
+                        service.emitCards(parent, listOf(card("parent-card")))
+                        service.emitCards(postV1, listOf(card("focal-card")))
+
+                        latest
+                            .filterNotNull()
+                            .first { observed ->
+                                observed.source === sourceA &&
+                                    observed.items[0]
+                                        .contentPostOrNull()
+                                        ?.pluginWidgets
+                                        ?.map { it.id } == listOf("focal-card") &&
+                                    observed.items[1]
+                                        .contentPostOrNull()
+                                        ?.pluginWidgets
+                                        ?.map { it.id } == listOf("parent-card")
+                            }
+
+                        // Emit B and C back-to-back on the single-threaded main dispatcher so replay=1 conflates B before collection.
+                        assertTrue(itemsFlow.tryEmit(sourceB))
+                        assertTrue(itemsFlow.tryEmit(sourceC))
+
+                        val rebound = latest.filterNotNull().first { it.source === sourceC }
+                        assertFalse(
+                            transientPost.statusKey in service.submittedKeys,
+                            "Expected intermediate B to be conflated before observeItemsWithSource saw it",
+                        )
+                        assertSame(sourceC, rebound.source)
+                        assertEquals(
+                            listOf("focal-card"),
+                            rebound.items[0]
+                                .contentPostOrNull()
+                                ?.pluginWidgets
+                                ?.map { it.id },
+                        )
+                        assertEquals(
+                            listOf("parent-card"),
+                            rebound.items[1]
+                                .contentPostOrNull()
+                                ?.pluginWidgets
+                                ?.map { it.id },
+                        )
+                    }
+                }
+            } finally {
+                scope.coroutineContext.job.cancelAndJoin()
                 stopKoin()
                 Dispatchers.resetMain()
                 main.close()
