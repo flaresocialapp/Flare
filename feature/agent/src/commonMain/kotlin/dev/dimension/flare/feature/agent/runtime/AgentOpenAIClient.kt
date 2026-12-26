@@ -493,7 +493,7 @@ internal class AgentOpenAIClient(
                         remainingReasoning.indexOfFirst { part ->
                             (itemId != null && part.id == itemId) ||
                                 (itemEncrypted != null && part.encrypted == itemEncrypted) ||
-                                (itemId == null && itemEncrypted == null)
+                                (itemId == null && itemEncrypted == null && part.id == null && part.encrypted == null)
                         }
                     if (matchIndex >= 0) {
                         remainingReasoning.removeAt(matchIndex)

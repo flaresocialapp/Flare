@@ -828,6 +828,83 @@ class AgentOpenAIClientProtocolTest {
             }
         }
 
+    @Test
+    fun responsesReplaySkipsIdLessUnencryptedReasoningBeforeEncryptedReasoning() =
+        runTest {
+            lateinit var capturedBody: JsonObject
+            val engine =
+                MockEngine { request ->
+                    capturedBody = Json.parseToJsonElement((request.body as TextContent).text).jsonObject
+                    respond(
+                        """{"id":"resp_ok","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}""",
+                        headers = jsonHeaders,
+                    )
+                }
+            val scope = JsonPrimitive("scope-replay")
+            val unencryptedItem =
+                buildJsonObject {
+                    put("type", "reasoning")
+                    put("summary", JsonArray(listOf(buildJsonObject { put("text", "ephemeral") })))
+                }
+            val encryptedItem =
+                buildJsonObject {
+                    put("type", "reasoning")
+                    put("id", "rs_enc")
+                    put("encrypted_content", "opaque-enc")
+                    put("summary", JsonArray(emptyList()))
+                }
+            val assistantMessage =
+                Message.Assistant(
+                    parts =
+                        listOf(
+                            MessagePart.Reasoning(
+                                content = emptyList(),
+                                summary = emptyList(),
+                                encrypted = "opaque-enc",
+                                id = "rs_enc",
+                            ),
+                            MessagePart.Text("intermediate"),
+                        ),
+                    metaInfo =
+                        ResponseMetaInfo.create(
+                            ai.koog.utils.time.KoogClock.System,
+                            metadata =
+                                buildJsonObject {
+                                    put(AGENT_RESPONSES_SCOPE, scope)
+                                    put(OPENAI_RESPONSES_REPLAY_ITEMS, JsonArray(listOf(unencryptedItem, encryptedItem)))
+                                },
+                        ),
+                )
+            HttpClient(engine).use { http ->
+                val client =
+                    AgentOpenAIClient(
+                        apiKey = "k",
+                        customHeaders = emptyList(),
+                        baseUrl = "https://api.openai.com/v1/",
+                        httpClientFactory = KtorKoogHttpClient.Factory(baseClient = http),
+                        scope = scope,
+                        preferredEndpoint = OpenAIEndpoint.Responses,
+                        pinnedEndpoint = OpenAIEndpoint.Responses,
+                        confirmEndpoint = {},
+                    )
+                try {
+                    val prompt = Prompt.build("replay-filter") { message(assistantMessage) }
+                    assertEquals("done", client.execute(prompt, testModel).textContent())
+                    val reasoningItems =
+                        capturedBody
+                            .getValue("input")
+                            .jsonArray
+                            .map { it.jsonObject }
+                            .filter { it["type"]?.jsonPrimitive?.content == "reasoning" }
+                    val replayed = reasoningItems.single()
+                    assertEquals("rs_enc", replayed["id"]?.jsonPrimitive?.content)
+                    assertEquals("opaque-enc", replayed["encrypted_content"]?.jsonPrimitive?.content)
+                } finally {
+                    client.close()
+                }
+            }
+        }
+
     private fun richSchemaTool(): ToolDescriptor =
         ToolDescriptor(
             name = "lookup",
