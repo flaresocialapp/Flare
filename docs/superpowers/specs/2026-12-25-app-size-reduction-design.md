@@ -356,7 +356,7 @@ Every workstream must pass its functional tests **and** record before/after bina
 | **Task 2 (WS2):** `compose-ui` native Android `R.string` + 29-locale reconciliation | `83b190664`, `2ac257583` | Raw DEX `-1.18 MB` (`0` `compose.ui.String*`), `assets/composeResources` = `0` (`-304 KB` cmp), APK dl `18,780,859 → 18,527,447 B` (`-253 KB`) |
 | **Task 3 (WS3):** `koog-agents` submodule split + non-reflective `FlareSimpleTool` | `ef05852a1` | APK `23,157,164 → 22,970,604 B` (`-187 KB`), dl `18,527,447 → 18,352,252 B` (`-175 KB`); eliminated `kotlinx-schema`, `ktor-server`, `jansi`, `serialization-jackson`, `coroutines-jdk9` |
 | **Task 4 (WS4a):** `social:misskey` dead APIs (17 interfaces, 234 methods), 198 DTOs, 33 `data class` → `class` | `cc17111be` | `data.network.misskey` DEX `342,643 → 244,875 B` (`-98 KB`, `-28.5%`; combined APK measured after Task 5) |
-| **Task 5 (WS4b):** `social:xqt` dead APIs (3 interfaces, 27 methods), 292 models, 242 `data class` → `class`, `ozone` `kotlin-reflect` exclusion, `.kotlin_builtins` exclude | `bebff94ca` | APK `22,970,604 → 22,234,534 B` (`-736 KB`, incl. Task 4), dl `18,352,252 → 17,624,757 B` (`-727 KB`); `xqt` DEX `-399 KB` (`-44.6%`), `kotlin.reflect` `-861 KB` (`-99.8%`), `0` `kotlin_builtins`, `0` `kotlin-reflect.pro` |
+| **Task 5 (WS4b):** `social:xqt` dead APIs (3 interfaces, 35 methods), 292 models, 304 `data class` → `class`, `ozone` `kotlin-reflect` exclusion, `.kotlin_builtins` exclude | `bebff94ca` | APK `22,970,604 → 22,234,534 B` (`-736 KB`, incl. Task 4), dl `18,352,252 → 17,625,747 B` (`-727 KB`); `xqt` DEX `-399 KB` (`-44.6%`), `kotlin.reflect` `-861 KB` (`-99.8%`), `0` `kotlin_builtins`, `0` `kotlin-reflect.pro` |
 | **Task 6 (WS5):** `apple-shared` drop `fanbox`/`pixiv`/`vvo` exports, +430 `@HiddenFromObjC`, SKIE tuning | `13f991d48`, `68cc2c9cd` | `KotlinSharedUI.h` `2,059 → 1,228` (`-40.4%`, `4.2 MB → 1.38 MiB`), static `KotlinSharedUI` `190.4 → 165.8 MiB` (`-24.6 MiB`), SKIE Swift files `324 → 222` |
 | **Task 7 (WS6):** Release `-Osize`/`-Os`/`space`, dedup `-ObjC`, `FirebaseAnalyticsCore`, sRGB 8-bit icon PNGs | `3cc6c05ab` | `Assets.car` `9,083,624 → 6,756,088 B` (`-25.6%`, `0` `ARGB-16`), `GoogleAdsOnDeviceConversion` eliminated; combined Task 6+7 stripped `Flare` `-10.26 MB` raw (`-12.9%`) / `-2.58 MB` `zlib9` (`-10.4%`) |
 
@@ -381,3 +381,95 @@ Every workstream must pass its functional tests **and** record before/after bina
 - On Android, `kotlin-reflect` and `compose-ui` string bloat are fully eliminated; remaining largest items are `libsecp256k1-jni.so` (`1.34 MiB`), `libsqliteJni.so` (`1.02 MiB`, FTS5), and multi-ABI `lib/` (`9.37 MiB` in universal APK).
 - On iOS, `AppIcon.icon` Liquid Glass compatibility bitmaps dominate `Assets.car` (`~5.8 MiB` of `6.44 MiB`); further `KotlinSharedUI.h` reduction below `1,228` requires decoupling `@Serializable` from Swift-exported models (`DeeplinkRoute`, `UiTimelineV2`, etc.).
 - Minor pre-existing items left untouched: `FontAwesomeIcon.deleteLeft` / `delete-left.symbolset`, 7 unreferenced `*Kt` helper interfaces in `KotlinSharedUI.h`, and pre-existing `ktlint` warnings in untouched files of `:compose-ui`, `:social:misskey`, and `:social:bluesky`.
+
+### 8.6 Phase 2 Kotlin Code Slimming Results
+
+**Verified Date:** 2026-12-26 (branch `reduce_app_size`, Phase 2 implementation HEAD `9c6044e6a`)
+
+> **Measurement note:** All metrics use the exact same tooling and methodology as Section 8 above (FOSS Android Release without `app/google-services.json`, iOS `arm64` Release stripped with `strip -u -r`, logical `Flare.app` size, `zip -9 -r Payload/Flare.app`, and `nm -n` section-delta estimates on unstripped `KotlinSharedUI` / `Flare`).
+
+#### Cumulative Android Comparison (`c199c160f` → `7fccf0f06` → `9c6044e6a`)
+
+| Metric | Baseline (`c199c160f`) | Phase 1 (`7fccf0f06`) | Phase 2 (`9c6044e6a`) | Phase 1 → Phase 2 | Cumulative vs Baseline |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Universal APK `file-size`** | `24,605,096 B` (`23.47 MiB`) | `22,234,534 B` (`21.20 MiB`) | **`22,057,803 B` (`21.04 MiB`)** | `-176,731 B` (`-0.8%`) | **`-2,547,293 B` (`-2.43 MiB`, `-10.4%`)** |
+| **Universal APK `download-size`** (`apkanalyzer`) | `19,290,821 B` (`18.40 MiB`) | `17,625,747 B` (`16.81 MiB`) | **`17,442,980 B` (`16.64 MiB`)** | `-182,767 B` (`-1.0%`) | **`-1,847,841 B` (`-1.76 MiB`, `-9.6%`)** |
+| **Universal APK uncompressed entries** | `~36.28 MiB` | `32,360,745 B` (`30.86 MiB`) | **`31,653,985 B` (`30.19 MiB`)** | `-706,760 B` (`-2.2%`) | **`-6.09 MiB` (`-16.8%`)** |
+| `*.dex` raw / compressed | `22,740,204 B` / `10,410,034 B` | `19,493,948 B` / `9,362,522 B` | **`18,685,512 B` / `9,073,922 B`** | `-808,436 B` (`-4.1%`) / `-288,600 B` (`-3.1%`) | **`-4,054,692 B` (`-17.8%`) / `-1,336,112 B` (`-12.8%`)** |
+| DEX defined bytes (`mapping.txt`) | `~18.40 MiB` | `16,371,833 B` (`15.61 MiB`) | **`15,987,226 B` (`15.25 MiB`)** | `-384,607 B` (`-2.3%`) | **`-3.15 MiB` (`-17.1%`)** |
+| DEX defined classes / methods | `25,778` / `101,310` | `22,869` / `90,368` | **`22,093` / `88,375`** | `-776` (`-3.4%`) / `-1,993` (`-2.2%`) | **`-3,685` (`-14.3%`) / `-12,935` (`-12.8%`)** |
+| `lib/` (raw) / `lib/arm64-v8a/` (raw) | `~10.24 MiB` / `2.53 MiB` | `9,823,512 B` / `2,488,928 B` | **`9,823,512 B` / `2,488,928 B`** | `0 B` | `-0.87 MiB` / `-0.16 MiB` |
+| `resources.arsc` (`configs`) | `2,516,704 B` (`112`) | `2,698,388 B` (`57`) | **`2,698,388 B` (`57`)** | `0 B` | `+181,684 B` (`-55` configs) |
+| `assets/` raw / compressed | `~1.22 MiB` / `~0.35 MiB` | `155,284 B` / `65,031 B` | **`155,415 B` / `65,162 B`** | `+131 B` / `+131 B` | `-1.07 MiB` / `-0.29 MiB` |
+| `bundled-plugin-sdk.deflate` (root resource) | absent (in DEX) | absent (in DEX) | **`101,545 B` raw / `101,580 B` cmp** | `+101,545 B` resource (`0 B` in DEX) | moved out of DEX |
+| **AAB file size** (`app-release.aab`) | `~39.10 MB` (Task 1: `39,104,024 B`) | `36,089,333 B` (`34.42 MiB`) | **`35,568,229 B` (`33.92 MiB`)** | `-521,104 B` (`-1.4%`) | **`-3,535,795 B` (`-9.0%`) vs Task 1** |
+| **AAB Play `arm64-v8a` + 1 locale est.** | `~12.5 MB` dl / `~26.0 MB` inst. | `~11.13 MiB` dl / `~21.68 MiB` inst. | **`~10.96 MiB` (`11.49 MB`) dl / `~21.02 MiB` (`22.04 MB`) inst.** | `-0.17 MiB` dl / `-0.66 MiB` inst. | **`~-1.01 MB` (`-8.1%`) dl / `~-3.96 MB` (`-15.2%`) inst.** |
+| `dev.dimension.flare` DEX | `8.90 MB` | `7,699,827 B` | **`7,359,021 B`** | `-340,806 B` (`-4.4%`) | **`-1.54 MB` (`-17.3%`)** |
+| `ai.koog` DEX | `491 KB` | `539,848 B` | **`308,015 B`** | **`-231,833 B` (`-42.9%`)** | **`-183 KB` (`-37.3%`)** |
+| `dev.dimension.flare.feature.plugin` DEX | — | `925,883 B` (Task 1 base) | **`905,040 B`** | `-20,843 B` (`-2.3%`) | — |
+| `com.vitorpamplona.quartz` DEX | — | — | **`50,321 B`** (`43` classes, `221` methods) | — | — |
+
+- **Android AAB single-device estimate formula (matching Phase 1):** `base/dex/` (`9,073,922 B` cmp / `18,685,512 B` raw) + `base/lib/arm64-v8a/` (`1,894,493 B` cmp / `2,488,928 B` raw) + `base/assets/` (`42,484 B` cmp / `132,737 B` raw) + `base/res/` (`88,035 B` / `151,752 B`) + `base/manifest/` (`4,587 B` / `20,592 B`) + `base/root/` incl. `bundled-plugin-sdk.deflate` (`113,459 B` / `127,409 B`) + non-`BUNDLE-METADATA` `other` (`16,221 B` / `41,147 B`) + single-locale `resources` allowance (`256,000 B` cmp / `389,120 B` raw) = `11,489,201 B` (`10.96 MiB`) download / `22,037,197 B` (`21.02 MiB`) installed.
+- **Additional Phase 2 Android DEX package sizes:** `data.network.nostr` `135,129 B`, `data.network.xqt` `491,562 B` (down from `495,911 B`), `data.network.misskey` `243,978 B` (down from `244,875 B`), `feature.agent` `405,292 B`, `feature.plugin.authoring` `17,113 B`, `ui.strings` `28,147 B` (down from `44,441 B`), `kotlin.reflect` `1,491 B`.
+- **Android APK `bundled-plugin-sdk.deflate` packaging:** Confirmed present at `dev/dimension/flare/feature/plugin/authoring/bundled-plugin-sdk.deflate` (`101,545 B` raw, `101,580 B` deflated, method `8`) and at `base/root/dev/dimension/flare/feature/plugin/authoring/bundled-plugin-sdk.deflate` in `app-release.aab`. All 8 R8-retained `META-INF/services/*` entries remain intact.
+
+#### Cumulative iOS Comparison (`c199c160f` → `7fccf0f06` → `9c6044e6a`, `arm64`, `strip -u -r`)
+
+| Metric | Baseline (`c199c160f`) | Phase 1 (`7fccf0f06`) | Phase 2 (`9c6044e6a`) | Phase 1 → Phase 2 | Cumulative vs Baseline |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Installed `Flare.app` (stripped exe, logical)** | `~89.4 MiB` | `81,055,145 B` (`77.30 MiB`) | **`76,653,745 B` (`73.10 MiB`)** | **`-4,401,400 B` (`-4.20 MiB`, `-5.4%`)** | **`-16.30 MiB` (`-18.2%`)** |
+| **Zipped IPA est.** (`zip -9 -r Payload/Flare.app`) | `~34.3 MiB` | `30,898,266 B` (`29.47 MiB`) | **`29,788,461 B` (`28.41 MiB`)** | **`-1,109,805 B` (`-1.06 MiB`, `-3.6%`)** | **`-5.89 MiB` (`-17.2%`)** |
+| **Stripped `Flare` executable (raw)** | `79,707,464 B` (`76.01 MiB`) | `69,450,072 B` (`66.23 MiB`) | **`65,048,808 B` (`62.04 MiB`)** | **`-4,401,264 B` (`-4.20 MiB`, `-6.3%`)** | **`-14,658,656 B` (`-13.98 MiB`, `-18.4%`)** |
+| **Stripped `Flare` executable (`zlib9` / `zip -9`)** | `24,945,933 B` / `~23.95 MiB` | `22,363,000 B` / `22,440,270 B` | **`21,260,538 B` / `21,330,278 B`** | `-1,102,462 B` (`-4.9%`) / `-1,109,992 B` (`-4.9%`) | **`-3,685,395 B` (`-14.8%`) / `-3.61 MiB` (`-15.1%`)** |
+| `__TEXT` segment | `64,126,976 B` (`61.16 MiB`) | `55,590,912 B` (`53.02 MiB`) | **`52,379,648 B` (`49.95 MiB`)** | `-3,211,264 B` (`-5.8%`) | **`-11,747,328 B` (`-18.3%`)** |
+| `__TEXT,__text` | `57,190,828 B` (`54.54 MiB`) | `49,291,324 B` (`47.01 MiB`) | **`46,154,112 B` (`44.02 MiB`)** | **`-3,137,212 B` (`-2.99 MiB`, `-6.4%`)** | **`-11,036,716 B` (`-10.53 MiB`, `-19.3%`)** |
+| `__DATA_CONST` segment | `12,320,768 B` (`11.75 MiB`) | `11,042,816 B` (`10.53 MiB`) | **`9,863,168 B` (`9.41 MiB`)** | `-1,179,648 B` (`-10.7%`) | **`-2,457,600 B` (`-19.9%`)** |
+| `__DATA_CONST,__const` | `12,134,520 B` (`11.57 MiB`) | `10,858,008 B` (`10.36 MiB`) | **`9,684,632 B` (`9.24 MiB`)** | **`-1,173,376 B` (`-1.12 MiB`, `-10.8%`)** | **`-2,449,888 B` (`-2.34 MiB`, `-20.2%`)** |
+| `__DATA` segment / `__DATA,__objc_const` | `2,834,432 B` / `528,616 B` | `2,408,448 B` / `408,192 B` | **`2,326,528 B` / `408,192 B`** | `-81,920 B` (`-3.4%`) / `0 B` | `-507,904 B` (`-17.9%`) / `-120,424 B` (`-22.8%`) |
+| `__swift5_*` sum (11 sections) | `~1.66 MiB` | `1,694,217 B` (`1.62 MiB`) | **`1,694,217 B` (`1.62 MiB`)** | `0 B` | `-0.04 MiB` (`-2.7%`) |
+| `KotlinSharedUI` static binary (`iosArm64` Release) | `199,650,792 B` (`190.40 MiB`) | `173,888,928 B` (`165.83 MiB`) | **`158,852,608 B` (`151.49 MiB`)** | **`-15,036,320 B` (`-14.34 MiB`, `-8.6%`)** | **`-40,798,184 B` (`-38.91 MiB`, `-20.4%`)** |
+| `KotlinSharedUI.h` `@interface`/`@protocol` / size | `2,059` / `4.2 MB` | `1,228` / `1,445,920 B` | **`1,228` / `1,445,920 B`** | `0` | `-831` (`-40.4%`) / `-67%` |
+| `Flare.app/Assets.car` raw / `zip -9` | `9,083,624 B` / `~8.54 MiB` | `6,756,088 B` / `6,558,993 B` | **`6,756,088 B` / `6,558,564 B`** | `0 B` / `-429 B` | `-2.22 MiB` (`-25.6%`) / `-2.28 MiB` |
+| `*.lproj` raw / `zip -9` | `~3.31 MiB` / `~1.25 MiB` | `3,474,629 B` / `1,311,593 B` | **`3,477,423 B` / `1,301,628 B`** | `+2,794 B` / `-9,965 B` | unchanged |
+| `FlareAppleResource.bundle` raw / `zip -9` | `~0.87 MiB` / `~0.39 MiB` | `915,290 B` / `403,854 B` | **`915,290 B` / `402,961 B`** | `0 B` / `-893 B` | unchanged |
+| `GoogleAdsOnDeviceConversion.framework` / `GoogleAppMeasurementIdentitySupport.framework` | Present | Absent | **Absent** (both iOS & macOS Release) | — | eliminated |
+
+#### Phase 2 Per-Task Breakdown
+
+| Task | Commits | Key Measured Impact |
+| --- | --- | --- |
+| **Task 1 (`:feature:plugin`):** `BundledPluginSdk` raw-deflate level-9 archive (`androidJvmMain` classpath resource + `appleMain` 15-bit BMP chunks) | `9504f95bf` | 31 docs packed `382,694 B → 101,545 B` (`-73.5%`); Apple UTF-16 payload `~780 KiB → 108,316 B` (`105.78 KiB`, `0` UTF-16LE `Flare Plugin API v1`/`ABI.md` hits in `Flare`); Android `download-size` `-11,447 B`, `feature.plugin` DEX `-4,760 B` (`0 B` raw SDK text in DEX) |
+| **Task 2 (`:social:nostr`):** Detach from `quartz` `NostrClient`/`EventFactory`/`OptimizedJsonMapper`/`Nip19Parser`/`QuartzEvent` (retain `quartz` crypto only) | `558fa13da`, `7964fea74` | `KotlinSharedUI` archive `173,888,928 → 163,463,376 B` (`-10,425,552 B` / `-9.94 MiB`, combined with Task 1); `quartz` `nm` symbols `13,000 → 390` (`-97.0%`, `~2.13 MiB → ~125.7 KiB` in `KotlinSharedUI` / `389` symbols in `Flare`) |
+| **Task 3 (`:feature:agent`):** Replace `koog-prompt-executor-openai-client` with `koog-prompt-executor-clients` + DTO-free `AgentOpenAIClient : LLMClient()` | `7bc25e4e5`, `9c6044e6a` | `KotlinSharedUI` archive `163,463,376 → 158,852,608 B` (`-4,610,768 B` / `-4.40 MiB`); Android `ai.koog` DEX `539,848 → 308,015 B` (`-231,833 B`, `-42.9%`) |
+
+#### Symbol Elimination Verification (Android DEX & iOS `nm -n`)
+
+| Target Symbol / Package | Android Release DEX (`--proguard-mappings`) | iOS Release `KotlinSharedUI` (`nm -n`) | iOS Release `Flare` unstripped (`nm -n`) |
+| --- | ---: | ---: | ---: |
+| `ai.koog.prompt.executor.clients.openai.*` | **`0` classes, `0 B`** (`0` refs even without `--defined-only`) | **`0` symbols, `0 B`** | **`0` symbols, `0 B`** |
+| `EventFactory` (`quartz`) | **`0` classes, `0 B`** | **`0` symbols, `0 B`** | **`0` symbols, `0 B`** |
+| `OptimizedJsonMapper` / `KiteReader` / `EventKSerializer` | **`0` classes, `0 B`** | **`0` symbols, `0 B`** | **`0` symbols, `0 B`** |
+| `nip64Chess` / `openagents` / `buzz` / `nip34Git` / `nip15Marketplace` / `nip47WalletConnect` / `quartz.experimental` | **`0` classes, `0 B`** | **`0` symbols, `0 B`** | **`0` symbols, `0 B`** |
+| `compose.ui.String*` / `kotlinx.schema` / `io.ktor.server` / `kotlin.reflect.jvm` | **`0` classes, `0 B`** | — | — |
+| `jansi` / `kotlin_builtins` / `composeResources` / `jnidispatch` (APK zip) | **`0` entries** | — | — |
+| Retained `com.vitorpamplona.quartz` (crypto, bech32, URL normalizer) | `43` classes, `221` methods, `50,321 B` | `390` symbols (`~128,732 B`)¹ | `389` symbols (`~127,940 B`) |
+| Retained `ai.koog.prompt.executor.clients.*` (abstract base APIs only) | `0` defined classes | `21` symbols (`LLMClient`, `LLMClientAPI`, `LLMEmbeddingProviderAPI`, `LLMClientException`) | — |
+| Raw `BundledPluginSdk` text (`Flare Plugin API v1`, `ABI.md`) | `0` hits in `classes*.dex` | — | `0` ASCII / `0` UTF-16LE hits |
+
+¹ Remaining `quartz` packages in `KotlinSharedUI`: `utils` (`128` syms, `~46,312 B`), `nip01Core` (`102` syms, `~42,076 B`), `nip19Bech32` (`77` syms, `~22,888 B`), `nip44Encryption` (`67` syms, `~14,136 B`), `nip04Dm` (`16` syms, `~3,320 B`). (`nm -n` delta sums next-symbol address gaps across `T/t/S/s/D/d/R/r`; Task 2's narrower delta filter reported `~119,392 B` for the same `390` symbols.) Note: Although `agents-core:1.3.0` and `prompt-executor-model:1.3.0` still declare `prompt-executor-openai-client:1.3.0` transitively in Gradle, both Kotlin/Native DCE and Android R8 eliminated **100%** (`0 B`) of `ai.koog.prompt.executor.clients.openai.*` from the final release binaries.
+
+#### Phase 2 Verification Gate Summary
+
+| Gate | Result |
+| --- | --- |
+| `./gradlew :app:ktlintCheck :desktopApp:ktlintCheck --max-workers=2 --stacktrace` | **PASS** |
+| `./gradlew :feature:plugin:jvmTest :social:nostr:jvmTest :feature:agent:jvmTest :desktopApp:test --max-workers=2 --stacktrace` | **PASS** (`:feature:plugin` `697` tests / `65` suites / `0` fail / `1` skip; `:social:nostr` `129` / `21` / `0` fail; `:feature:agent` `182` / `19` / `0` fail; `:desktopApp` `138` / `25` / `0` fail) |
+| `./gradlew :social:nostr:iosSimulatorArm64Test :feature:agent:iosSimulatorArm64Test --max-workers=2 --stacktrace` | **PASS** (`:social:nostr` `126` / `20` / `0` fail; `:feature:agent` `155` / `16` / `0` fail) |
+| `./gradlew :feature:plugin:macosArm64Test :feature:agent:macosArm64Test --max-workers=2 --stacktrace` | **PASS** (`:feature:plugin` `215` / `24` / `0` fail; `:feature:agent` `155` / `16` / `0` fail; `:social:nostr` has no `macosArm64` target) |
+| `./gradlew :shared:compileKotlinWasmJs :feature:agent:compileKotlinWasmJs --max-workers=2 --stacktrace` | **PASS** |
+| `./gradlew :app:assembleRelease :app:bundleRelease :app:check :app:lint -x ktlintCheck --max-workers=2 --stacktrace` | **PASS** (`:app:testDebugUnitTest` `123/123` / `25` suites; `0` lint errors; `584` warnings / `27` notes in SARIF) |
+| `bash .github/scripts/check_fdroid_nonfoss_pr.sh` | **PASS** (`No repo-wide Gradle dependencies matched F-Droid suss signatures outside allowed Non-FOSS blocks.`) |
+| `xcodegen` + `iOS` Release + `macOS` Release (`CODE_SIGNING_ALLOWED=NO`) | **PASS** (both `BUILD SUCCEEDED`; `GoogleAdsOnDeviceConversion.framework` and `GoogleAppMeasurementIdentitySupport.framework` absent from both bundles) |
+| `iOSTests` (isolated temp `iPhone 17 Pro` iOS 27.2 sim, deleted on exit) | **PASS** (`245 / 245`, `0` failures) |
+| `TimelineControllerTests` (isolated temp `iPhone 17 Pro` iOS 27.2 sim, deleted on exit) | **`444` executed, `1` skipped, `0` new failures** — `AppleKoinResolutionTests` passed (`1/1`); only the 2 known pre-existing failures (`TimelineControllerIntegrationTests.testHostedSectionsLoadingAboveAPendingLayoutBookmarkPreserveItsOriginalTopness` and `WebViewProxyTests.testLoginScreensPreserveFormOnRemountAndKeepCookiesOnGlobalChange`, 3 error lines: 1 + 2) |
+| `MacTimelineTests` (`platform=macOS,arch=arm64`) | **PASS** (`113` executed, `1` skipped, `0` failures) |
