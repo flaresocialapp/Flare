@@ -1,6 +1,7 @@
 package dev.dimension.flare.data.model.tab
 
 import androidx.compose.runtime.Immutable
+import dev.dimension.flare.data.database.cache.CacheDatabase
 import dev.dimension.flare.data.datasource.microblog.MicroblogDataSource
 import dev.dimension.flare.data.datasource.microblog.paging.CacheableRemoteLoader
 import dev.dimension.flare.data.datasource.microblog.paging.RemoteLoader
@@ -17,7 +18,6 @@ import dev.dimension.flare.data.model.appearance.toPatch
 import dev.dimension.flare.data.model.appearance.withPatch
 import dev.dimension.flare.data.repository.AccountService
 import dev.dimension.flare.di.koinGet
-import dev.dimension.flare.di.koinInject
 import dev.dimension.flare.model.AccountType
 import dev.dimension.flare.model.MicroBlogKey
 import dev.dimension.flare.model.PlatformRuntimeData
@@ -876,8 +876,6 @@ internal class TimelinePresenterFactory(
 }
 
 internal object MixedTimelineLoaderFactory {
-    private val database: dev.dimension.flare.data.database.cache.CacheDatabase by koinInject()
-
     fun create(
         loaders: List<RemoteLoader<UiTimelineV2>>,
         mergePolicy: TimelineMergePolicy,
@@ -887,7 +885,7 @@ internal object MixedTimelineLoaderFactory {
             notSupported()
         } else {
             dev.dimension.flare.data.datasource.microblog.MixedRemoteMediator(
-                database = database,
+                database = koinGet<CacheDatabase>(),
                 mediators = cacheableLoaders,
                 mergePolicy = mergePolicy,
             )
