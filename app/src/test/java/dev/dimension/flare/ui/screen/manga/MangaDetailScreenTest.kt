@@ -2,6 +2,7 @@ package dev.dimension.flare.ui.screen.manga
 
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamicColorScheme
 import com.materialkolor.dynamiccolor.ColorSpec
@@ -13,7 +14,9 @@ import dev.dimension.flare.ui.model.MangaReadingDirection
 import dev.dimension.flare.ui.model.TranslationBarState
 import dev.dimension.flare.ui.model.UiIcon
 import dev.dimension.flare.ui.model.UiMangaChapter
+import dev.dimension.flare.ui.model.UiMangaChapterGroup
 import dev.dimension.flare.ui.model.UiMangaDetail
+import dev.dimension.flare.ui.model.UiText
 import dev.dimension.flare.ui.presenter.manga.UiMangaChapterItem
 import dev.dimension.flare.ui.render.RenderContent
 import dev.dimension.flare.ui.render.UiRichText
@@ -389,5 +392,62 @@ class MangaDetailScreenTest {
             ),
         )
         assertEquals("", resolveHeroCreatorNames(listOf("  "), emptyList()))
+    }
+
+    @Test
+    fun usesAndroidWideChapterGridSwitchesAt560DpThreshold() {
+        assertFalse(usesAndroidWideChapterGrid(559.dp))
+        assertTrue(usesAndroidWideChapterGrid(560.dp))
+        assertTrue(usesAndroidWideChapterGrid(720.dp))
+    }
+
+    @Test
+    fun formatChapterProgressFractionHandlesBoundsAndZeroProgress() {
+        assertNull(formatChapterProgressFraction(lastPageIndex = 0, pageCount = 0))
+        assertNull(formatChapterProgressFraction(lastPageIndex = 0, pageCount = 20))
+        assertNull(formatChapterProgressFraction(lastPageIndex = -1, pageCount = 20))
+        assertEquals(0.25f, formatChapterProgressFraction(lastPageIndex = 4, pageCount = 20)!!, 0.0001f)
+        assertEquals(1f, formatChapterProgressFraction(lastPageIndex = 19, pageCount = 20)!!, 0.0001f)
+        assertEquals(1f, formatChapterProgressFraction(lastPageIndex = 25, pageCount = 20)!!, 0.0001f)
+    }
+
+    @Test
+    fun resolveChapterGroupOptionsFallsBackToGroupIdAndTracksSelection() {
+        val groups =
+            listOf(
+                UiMangaChapterGroup(id = "main", title = UiText.Raw("Main Story"), chapters = persistentListOf()),
+                UiMangaChapterGroup(id = "extra", title = UiText.Raw("   "), chapters = persistentListOf()),
+                UiMangaChapterGroup(id = "bonus", title = null, chapters = persistentListOf()),
+            )
+        val options =
+            resolveChapterGroupOptions(
+                groups = groups,
+                selectedGroupId = "extra",
+                resolveTitle = { (it.title as? UiText.Raw)?.string },
+            )
+        assertEquals(
+            listOf(
+                MangaChapterGroupOption(id = "main", label = "Main Story", isSelected = false),
+                MangaChapterGroupOption(id = "extra", label = "extra", isSelected = true),
+                MangaChapterGroupOption(id = "bonus", label = "bonus", isSelected = false),
+            ),
+            options,
+        )
+
+        val fallbackSelected =
+            resolveChapterGroupOptions(
+                groups = groups,
+                selectedGroupId = "missing",
+                resolveTitle = { (it.title as? UiText.Raw)?.string },
+            )
+        assertTrue(fallbackSelected[0].isSelected)
+        assertFalse(fallbackSelected[1].isSelected)
+    }
+
+    @Test
+    fun shouldUseEqualWidthMangaTabsOnlyForTwoTabs() {
+        assertTrue(shouldUseEqualWidthMangaTabs(2))
+        assertFalse(shouldUseEqualWidthMangaTabs(3))
+        assertFalse(shouldUseEqualWidthMangaTabs(4))
     }
 }
