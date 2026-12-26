@@ -876,7 +876,6 @@ private fun CompactAndroidMangaDetailContent(
     VerticalNestedScrollView(
         state = nestedScrollState,
         contentTopPadding = contentPadding.calculateTopPadding(),
-        modifier = Modifier.fillMaxSize(),
         header = {
             Column(
                 modifier =
