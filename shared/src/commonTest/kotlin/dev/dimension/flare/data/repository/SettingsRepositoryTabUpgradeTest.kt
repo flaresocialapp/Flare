@@ -1,6 +1,7 @@
 package dev.dimension.flare.data.repository
 
 import androidx.room3.Room
+import dev.dimension.flare.RobolectricTest
 import dev.dimension.flare.common.PlatformDispatchers
 import dev.dimension.flare.createTestFileSystem
 import dev.dimension.flare.createTestRootPath
@@ -51,7 +52,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalSerializationApi::class)
-class SettingsRepositoryTabUpgradeTest {
+class SettingsRepositoryTabUpgradeTest : RobolectricTest() {
     private val accountKey = MicroBlogKey(id = "alice", host = "example.social")
 
     @Test
