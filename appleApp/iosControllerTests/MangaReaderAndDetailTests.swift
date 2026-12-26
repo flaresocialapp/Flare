@@ -2567,6 +2567,279 @@ final class MangaReaderAndDetailTests: XCTestCase {
         XCTAssertGreaterThan(regularSkeletonSize.height, 300)
     }
 
+    func testIOSMangaDetailRedesignScrollToolbarExpandedTagsAndIPadGrid() async throws {
+        let mangaKey = MicroBlogKey(id: "manga-redesign-1", host: "manga.example")
+        let accountType = AccountType.GuestPlugin(platformId: "manga-plat", host: "manga.example")
+        let sampleCover = try XCTUnwrap(
+            (makeSamplePages(count: 1)[0].status as? PageMediaStatusReady)?.original as? UiMediaImage
+        )
+        let manyChapterItems: [UiMangaChapterItem] = (1...24).map { idx in
+            UiMangaChapterItem(
+                chapter: UiMangaChapter(
+                    id: "ch-\(idx)",
+                    title: "Chapter \(idx): Starlight Voyage",
+                    subtitle: "24p",
+                    uploadedAt: nil,
+                    locked: false,
+                    url: nil
+                ),
+                isRead: idx == 1,
+                isCurrent: idx == 2,
+                lastPageIndex: idx == 2 ? 5 : 0,
+                pageCount: 24
+            )
+        }
+        let detail = UiMangaDetail(
+            pluginId: "dev.example.manga",
+            platformId: "manga-plat",
+            mangaKey: mangaKey,
+            accountType: accountType,
+            title: "Starlight Horizon",
+            altTitles: ["星海地平线"],
+            cover: sampleCover,
+            author: nil,
+            authors: ["Haruka Aoki"],
+            artists: [],
+            status: .ongoing,
+            content: makeRichSynopsis(["A voyage beyond the submerged constellations."]),
+            url: "https://manga.example/series/redesign-1",
+            updatedAt: nil,
+            readingDirection: .rtl,
+            tagGroups: [
+                UiMangaTagGroup(
+                    id: "genre",
+                    title: UiTextRaw(string: "Genre"),
+                    tags: [
+                        UiMangaTag(name: "Fantasy", clickEvent: ClickEventNoop.shared),
+                        UiMangaTag(name: "Adventure", clickEvent: ClickEventNoop.shared),
+                    ]
+                ),
+                UiMangaTagGroup(
+                    id: "mood",
+                    title: UiTextRaw(string: "Mood"),
+                    tags: [
+                        UiMangaTag(name: "Lyrical", clickEvent: ClickEventNoop.shared),
+                    ]
+                ),
+            ],
+            chapterGroups: [
+                UiMangaChapterGroup(
+                    id: "main",
+                    title: UiTextRaw(string: "Main Story"),
+                    chapters: manyChapterItems.map(\.chapter)
+                ),
+                UiMangaChapterGroup(
+                    id: "extra",
+                    title: UiTextRaw(string: "Side Stories"),
+                    chapters: [manyChapterItems[0].chapter]
+                ),
+            ],
+            isBookmarked: false,
+            bookmarkAction: ClickEventNoop.shared,
+            actions: [],
+            sourceLanguages: ["en"]
+        )
+        let readTarget = PrimaryReadTarget(
+            chapterId: "ch-2",
+            chapterTitle: "Chapter 2: Starlight Voyage",
+            initialPage: 5,
+            isContinue: true,
+            isSingleChapterWork: false
+        )
+        let compactReadTitle = MangaDetailFormatting.compactPrimaryReadButtonTitle(for: readTarget)
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousKeyWindow?.makeKey()
+        }
+
+        func findNavReadCTABarButtonItem(in rootVC: UIViewController) -> UIBarButtonItem? {
+            func findNavController(_ vc: UIViewController) -> UINavigationController? {
+                if let nav = vc as? UINavigationController { return nav }
+                for child in vc.children {
+                    if let found = findNavController(child) { return found }
+                }
+                return nil
+            }
+            guard let navController = findNavController(rootVC),
+                  let items = navController.topViewController?.navigationItem.rightBarButtonItems else {
+                return nil
+            }
+            return items.first { item in
+                if item.accessibilityIdentifier == "manga_nav_read_cta" || item.title == compactReadTitle {
+                    return true
+                }
+                if let customView = item.customView {
+                    if customView.accessibilityIdentifier == "manga_nav_read_cta" {
+                        return true
+                    }
+                    return descendants(customView).contains { view in
+                        view.accessibilityIdentifier == "manga_nav_read_cta" ||
+                            (view as? UIButton)?.currentTitle == compactReadTitle ||
+                            (view as? UILabel)?.text == compactReadTitle
+                    }
+                }
+                return false
+            }
+        }
+
+        // 1. Compact NavigationStack: scroll past hero activates scrolled Read CTA state & mounts distinct bar item
+        let navModel = CompactNavPathModel()
+        var navHeroVisible: Bool?
+        var navReadCTAVisible: Bool?
+        var navigatedRoutes: [Route] = []
+        let navHost = UIHostingController(
+            rootView: CompactNavTestHost(
+                model: navModel,
+                detail: detail,
+                chapters: manyChapterItems,
+                readTarget: readTarget,
+                onHeroFrames: { _ in },
+                onBackdropFrame: { _ in },
+                onHeroVisible: { navHeroVisible = $0 },
+                onNavReadCTAVisible: { navReadCTAVisible = $0 },
+                onDummyDestinationLifecycle: { _ in },
+                onNavigate: { navigatedRoutes.append($0) }
+            )
+        )
+        window.rootViewController = navHost
+        window.makeKeyAndVisible()
+        try await eventually(window: window) {
+            navHeroVisible == true &&
+                navReadCTAVisible == false &&
+                self.descendants(navHost.view).contains { $0 is UICollectionView }
+        }
+        XCTAssertEqual(navReadCTAVisible, false)
+        XCTAssertNil(findNavReadCTABarButtonItem(in: navHost))
+
+        let navList = try XCTUnwrap(descendants(navHost.view).compactMap { $0 as? UICollectionView }.first)
+        for offsetY in stride(from: CGFloat(220), through: 900, by: 220) {
+            navList.setContentOffset(CGPoint(x: 0, y: offsetY), animated: false)
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try await eventually(window: window) {
+            navHeroVisible == false && navReadCTAVisible == true
+        }
+        XCTAssertEqual(navReadCTAVisible, true)
+        if let item = findNavReadCTABarButtonItem(in: navHost),
+           let target = item.target,
+           let action = item.action {
+            _ = target.perform(action, with: item)
+            try await eventually(window: window) {
+                navigatedRoutes.contains(.mangaReader(accountType, mangaKey, "ch-2", 5))
+            }
+        }
+
+        // 2. Compact NavigationStack with primaryReadTarget == nil must NOT activate scrolled Read CTA
+        let noTargetModel = CompactNavPathModel()
+        var noTargetHeroVisible: Bool?
+        var noTargetNavReadCTAVisible: Bool?
+        let noTargetHost = UIHostingController(
+            rootView: CompactNavTestHost(
+                model: noTargetModel,
+                detail: detail,
+                chapters: manyChapterItems,
+                readTarget: nil,
+                onHeroFrames: { _ in },
+                onBackdropFrame: { _ in },
+                onHeroVisible: { noTargetHeroVisible = $0 },
+                onNavReadCTAVisible: { noTargetNavReadCTAVisible = $0 },
+                onDummyDestinationLifecycle: { _ in }
+            )
+        )
+        window.rootViewController = noTargetHost
+        try await eventually(window: window) {
+            noTargetHeroVisible == true &&
+                noTargetNavReadCTAVisible == false &&
+                self.descendants(noTargetHost.view).contains { $0 is UICollectionView }
+        }
+        let noTargetList = try XCTUnwrap(descendants(noTargetHost.view).compactMap { $0 as? UICollectionView }.first)
+        for offsetY in stride(from: CGFloat(220), through: 900, by: 220) {
+            noTargetList.setContentOffset(CGPoint(x: 0, y: offsetY), animated: false)
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try await eventually(window: window) { noTargetHeroVisible == false }
+        XCTAssertEqual(
+            noTargetNavReadCTAVisible,
+            false,
+            "Scrolled nav bar must not activate manga_nav_read_cta when primaryReadTarget is nil"
+        )
+        XCTAssertNil(findNavReadCTABarButtonItem(in: noTargetHost))
+
+        // 3. iPad regular width (1024x768 -> right pane ~655pt >= 522pt) renders side-by-side multi-column chapter grid
+        let fourChapters = Array(manyChapterItems.prefix(4))
+        var widePaneFrames = MangaDetailPaneFrames()
+        var wideChapterFrames: [String: CGRect] = [:]
+        window.frame = CGRect(x: 0, y: 0, width: 1024, height: 768)
+        let wideHost = UIHostingController(
+            rootView: MangaDetailContentView(
+                detail: UiStateSuccess(data: detail),
+                selectedGroupId: "main",
+                chapters: fourChapters,
+                primaryReadTarget: readTarget,
+                onNavigate: { _ in }
+            )
+            .environment(\.horizontalSizeClass, .regular)
+            .onPreferenceChange(MangaDetailPaneFramesPreferenceKey.self) { widePaneFrames = $0 }
+            .onPreferenceChange(MangaChapterFramesPreferenceKey.self) { wideChapterFrames = $0 }
+        )
+        window.rootViewController = wideHost
+        try await eventually(window: window) {
+            widePaneFrames.heroCard != nil &&
+                widePaneFrames.chaptersSection != nil &&
+                wideChapterFrames["ch-1"] != nil &&
+                wideChapterFrames["ch-2"] != nil
+        }
+        let wideHero = try XCTUnwrap(widePaneFrames.heroCard)
+        let wideChaptersHeader = try XCTUnwrap(widePaneFrames.chaptersSection)
+        XCTAssertLessThan(wideHero.maxX, wideChaptersHeader.minX)
+        let gridCh1 = try XCTUnwrap(wideChapterFrames["ch-1"])
+        let gridCh2 = try XCTUnwrap(wideChapterFrames["ch-2"])
+        XCTAssertEqual(
+            gridCh1.minY,
+            gridCh2.minY,
+            accuracy: 4.0,
+            "Wide iPad right pane (~655pt >= 522pt) must place chapter cards side-by-side (\(gridCh1) vs \(gridCh2))"
+        )
+        XCTAssertLessThan(gridCh1.maxX, gridCh2.minX)
+
+        // 4. Narrow regular Split View (820x768 -> inspector 320pt, right pane ~499pt < 522pt) stays on single-column List
+        var narrowChapterFrames: [String: CGRect] = [:]
+        window.frame = CGRect(x: 0, y: 0, width: 820, height: 768)
+        let narrowHost = UIHostingController(
+            rootView: MangaDetailContentView(
+                detail: UiStateSuccess(data: detail),
+                selectedGroupId: "main",
+                chapters: fourChapters,
+                primaryReadTarget: readTarget,
+                onNavigate: { _ in }
+            )
+            .environment(\.horizontalSizeClass, .regular)
+            .onPreferenceChange(MangaChapterFramesPreferenceKey.self) { narrowChapterFrames = $0 }
+        )
+        window.rootViewController = narrowHost
+        try await eventually(window: window) {
+            narrowChapterFrames["ch-1"] != nil &&
+                narrowChapterFrames["ch-2"] != nil &&
+                self.descendants(narrowHost.view).contains { $0 is UICollectionView }
+        }
+        let listCh1 = try XCTUnwrap(narrowChapterFrames["ch-1"])
+        let listCh2 = try XCTUnwrap(narrowChapterFrames["ch-2"])
+        XCTAssertLessThanOrEqual(
+            listCh1.maxY,
+            listCh2.minY + 2.0,
+            "Narrow regular right pane (~499pt < 522pt) must stack chapters vertically in List (\(listCh1) vs \(listCh2))"
+        )
+        XCTAssertEqual(listCh1.minX, listCh2.minX, accuracy: 4.0)
+    }
+
     func testIOSReaderChapterSheetMoreMenuAndSpreadPageActions() async throws {
         let ch1 = UiMangaChapter(id: "ch-1", title: "Chapter 1: Dawn", subtitle: "Vol. 1", uploadedAt: nil, locked: false, url: "https://manga.example/ch/1")
         let ch2 = UiMangaChapter(id: "ch-2", title: "Chapter 2: Horizon", subtitle: "Vol. 1", uploadedAt: nil, locked: false, url: "https://manga.example/ch/2")
@@ -4553,11 +4826,13 @@ private struct CompactNavTestHost: View {
     @Bindable var model: CompactNavPathModel
     let detail: UiMangaDetail
     let chapters: [UiMangaChapterItem]
-    let readTarget: PrimaryReadTarget
+    let readTarget: PrimaryReadTarget?
     let onHeroFrames: (MangaDetailPaneFrames) -> Void
     let onBackdropFrame: (CGRect?) -> Void
     let onHeroVisible: (Bool?) -> Void
+    var onNavReadCTAVisible: (Bool?) -> Void = { _ in }
     let onDummyDestinationLifecycle: (Bool) -> Void
+    var onNavigate: (Route) -> Void = { _ in }
 
     var body: some View {
         NavigationStack(path: $model.path) {
@@ -4569,11 +4844,12 @@ private struct CompactNavTestHost: View {
                             chapters: chapters,
                             primaryReadTarget: readTarget,
                             supportsComments: true,
-                            onNavigate: { _ in }
+                            onNavigate: onNavigate
                         )
                         .onPreferenceChange(MangaDetailPaneFramesPreferenceKey.self, perform: onHeroFrames)
                         .onPreferenceChange(IOSMangaCompactBackdropFramePreferenceKey.self, perform: onBackdropFrame)
                         .onPreferenceChange(IOSMangaCompactHeroVisiblePreferenceKey.self, perform: onHeroVisible)
+                        .onPreferenceChange(IOSMangaCompactNavReadCTAVisiblePreferenceKey.self, perform: onNavReadCTAVisible)
                     } else {
                         Text("Dummy Reader Destination")
                             .frame(maxWidth: .infinity, maxHeight: .infinity)

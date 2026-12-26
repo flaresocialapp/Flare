@@ -75,6 +75,7 @@ struct MangaDetailContentView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.timelineAppearance) private var timelineAppearance
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let detail: UiState<UiMangaDetail>
     let translation: (any MangaTranslatePresenterState)?
@@ -101,6 +102,7 @@ struct MangaDetailContentView: View {
     @State private var compactHeroRowHeight: CGFloat = 0
     @State private var compactScrolledPastTop: CGFloat = 0
     @State private var compactSafeTopMinY: CGFloat = 0
+    @State private var regularRightPaneWidth: CGFloat = 0
 
     init(
         state: any MangaDetailPresenterState,
@@ -202,6 +204,21 @@ struct MangaDetailContentView: View {
         availableTabs.contains(selectedTab) ? selectedTab : .chapters
     }
 
+    private var readChapterCount: Int {
+        chapters.reduce(0) { $0 + ($1.isRead ? 1 : 0) }
+    }
+
+    private var showsCompactNavReadCTA: Bool {
+        !isRegularWidth && !isHeroVisible && loadedDetail != nil && primaryReadTarget != nil
+    }
+
+    private var moreToolbarIconName: String {
+        if #available(iOS 26.0, *) {
+            return "ellipsis"
+        }
+        return "ellipsis.circle"
+    }
+
     private func hasSynopsisOrTags(_ detail: UiMangaDetail) -> Bool {
         detail.content?.innerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ||
             detail.tagGroups.contains(where: { !$0.tags.isEmpty }) ||
@@ -231,6 +248,7 @@ struct MangaDetailContentView: View {
         .navigationTitle(isRegularWidth ? (loadedDetail?.title ?? "") : "")
         .navigationBarTitleDisplayMode(.inline)
         .preference(key: IOSMangaCompactHeroVisiblePreferenceKey.self, value: isHeroVisible)
+        .preference(key: IOSMangaCompactNavReadCTAVisiblePreferenceKey.self, value: showsCompactNavReadCTA)
         .onAppear {
             if !availableTabs.contains(selectedTab) {
                 selectedTab = .chapters
@@ -268,61 +286,56 @@ struct MangaDetailContentView: View {
                 }
             }
 
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    if let loadedDetail, let shareURL {
+            if showsCompactNavReadCTA, let loadedDetail, let target = primaryReadTarget {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
                         onNavigate(
-                            .statusShareSheet(
+                            .mangaReader(
                                 loadedDetail.accountType,
                                 loadedDetail.mangaKey,
-                                shareURL,
-                                nil,
-                                nil
+                                target.chapterId,
+                                Int(target.initialPage)
                             )
                         )
+                    } label: {
+                        Text(verbatim: MangaDetailFormatting.compactPrimaryReadButtonTitle(for: target))
+                            .fontWeight(.semibold)
                     }
-                } label: {
-                    Image(fontAwesome: .shareNodes)
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("manga_nav_read_cta")
                 }
-                .disabled(loadedDetail == nil || shareURL == nil)
-                .accessibilityLabel(
-                    Text(
-                        verbatim: FlareAppleUILocalization.string("fx_share", fallback: "Share")
-                    )
-                )
 
-                Menu {
+                ToolbarItem(placement: .topBarTrailing) {
+                    moreToolbarMenu(includesShare: true)
+                }
+            } else {
+                ToolbarItemGroup(placement: .primaryAction) {
                     Button {
-                        if let shareURL {
-                            openExternal(shareURL)
+                        if let loadedDetail, let shareURL {
+                            onNavigate(
+                                .statusShareSheet(
+                                    loadedDetail.accountType,
+                                    loadedDetail.mangaKey,
+                                    shareURL,
+                                    nil,
+                                    nil
+                                )
+                            )
                         }
                     } label: {
-                        Label(
-                            FlareAppleUILocalization.string(
-                                "manga_open_in_browser",
-                                fallback: "Open in browser"
-                            ),
-                            systemImage: "safari"
-                        )
+                        Image(systemName: "square.and.arrow.up")
                     }
-                    .disabled(shareURL == nil)
+                    .disabled(loadedDetail == nil || shareURL == nil)
+                    .accessibilityLabel(
+                        Text(
+                            verbatim: FlareAppleUILocalization.string("fx_share", fallback: "Share")
+                        )
+                    )
 
-                    Button {
-                        onRefresh()
-                    } label: {
-                        Label(
-                            FlareAppleUILocalization.string("Refresh", fallback: "Refresh"),
-                            systemImage: "arrow.clockwise"
-                        )
-                    }
-                    .disabled(isRefreshing)
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+                    moreToolbarMenu(includesShare: false)
                 }
-                .accessibilityIdentifier("manga_more_menu")
-                .accessibilityLabel(
-                    Text(verbatim: FlareAppleUILocalization.string("more", fallback: "More"))
-                )
             }
         }
         .alert(
@@ -358,12 +371,73 @@ struct MangaDetailContentView: View {
         }
     }
 
+    private func moreToolbarMenu(includesShare: Bool) -> some View {
+        Menu {
+            if includesShare {
+                Button {
+                    if let loadedDetail, let shareURL {
+                        onNavigate(
+                            .statusShareSheet(
+                                loadedDetail.accountType,
+                                loadedDetail.mangaKey,
+                                shareURL,
+                                nil,
+                                nil
+                            )
+                        )
+                    }
+                } label: {
+                    Label(
+                        FlareAppleUILocalization.string("fx_share", fallback: "Share"),
+                        systemImage: "square.and.arrow.up"
+                    )
+                }
+                .disabled(loadedDetail == nil || shareURL == nil)
+            }
+
+            Button {
+                if let shareURL {
+                    openExternal(shareURL)
+                }
+            } label: {
+                Label(
+                    FlareAppleUILocalization.string(
+                        "manga_open_in_browser",
+                        fallback: "Open in browser"
+                    ),
+                    systemImage: "safari"
+                )
+            }
+            .disabled(shareURL == nil)
+
+            Button {
+                onRefresh()
+            } label: {
+                Label(
+                    FlareAppleUILocalization.string("Refresh", fallback: "Refresh"),
+                    systemImage: "arrow.clockwise"
+                )
+            }
+            .disabled(isRefreshing)
+        } label: {
+            Image(systemName: moreToolbarIconName)
+        }
+        .accessibilityIdentifier("manga_more_menu")
+        .accessibilityLabel(
+            Text(verbatim: FlareAppleUILocalization.string("more", fallback: "More"))
+        )
+    }
+
     private func updateCompactHeroVisibility(heroHeight: CGFloat, scrolledPastTop: CGFloat) {
         let remainingHero = heroHeight - scrolledPastTop
         if isHeroVisible && remainingHero < 20 {
-            isHeroVisible = false
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                isHeroVisible = false
+            }
         } else if !isHeroVisible && remainingHero > 40 {
-            isHeroVisible = true
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                isHeroVisible = true
+            }
         }
     }
 
@@ -391,7 +465,8 @@ struct MangaDetailContentView: View {
                     let offsetY = min(visibleBottom - baseHeight, 0)
                     MangaBlurredCoverBackdropView(
                         cover: detail.cover,
-                        targetBackgroundColor: .flareSystemGroupedBackground
+                        targetBackgroundColor: .flareSystemGroupedBackground,
+                        style: .atmospheric
                     )
                     .frame(width: backdropProxy.size.width, height: renderHeight)
                     .accessibilityIdentifier("manga_compact_hero_backdrop")
@@ -412,7 +487,7 @@ struct MangaDetailContentView: View {
             .accessibilityHidden(true)
 
             List {
-                heroHeader(detail: detail, usesCardSurface: false)
+                heroHeader(detail: detail, coverSize: CGSize(width: 152, height: 228))
                     .onGeometryChange(for: CGRect.self) { proxy in
                         proxy.frame(in: .global)
                     } action: { frame in
@@ -431,14 +506,14 @@ struct MangaDetailContentView: View {
                     .listRowBackground(Color.clear)
 
                 if hasSynopsisOrTags(detail) {
-                    MangaSynopsisAndTagsCardView(detail: detail, translation: translation)
+                    IOSMangaEditorialSynopsisAndTagsView(detail: detail, translation: translation)
                         .listRowSeparator(.hidden)
                         .listRowInsets(
                             EdgeInsets(
                                 top: 4,
-                                leading: TimelineHorizontalInsets.card,
-                                bottom: 6,
-                                trailing: TimelineHorizontalInsets.card
+                                leading: 16,
+                                bottom: 12,
+                                trailing: 16
                             )
                         )
                         .listRowBackground(Color.clear)
@@ -460,7 +535,7 @@ struct MangaDetailContentView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .listRowSpacing(2)
+            .listRowSpacing(activeTab == .chapters ? 0 : 2)
             .onCompactMangaScrollOffsetChange { scrolledPastTop in
                 compactScrolledPastTop = scrolledPastTop
                 if compactHeroRowHeight > 0 {
@@ -526,7 +601,7 @@ struct MangaDetailContentView: View {
 
     @ViewBuilder
     private func chaptersListRows(detail: UiMangaDetail) -> some View {
-        MangaChaptersHeaderView(
+        IOSMangaChaptersHeaderView(
             chapterGroups: detail.chapterGroups,
             selectedGroupId: selectedGroupId,
             chapterSortDescending: chapterSortDescending,
@@ -535,16 +610,8 @@ struct MangaDetailContentView: View {
             onToggleSort: onToggleSort
         )
         .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
-        .background {
-            GeometryReader { proxy in
-                Color.clear.preference(
-                    key: MangaDetailPaneFramesPreferenceKey.self,
-                    value: MangaDetailPaneFrames(chaptersSection: proxy.frame(in: .global))
-                )
-            }
-        }
+        .padding(.top, 10)
+        .padding(.bottom, 8)
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets())
         .listRowBackground(Color.clear)
@@ -569,31 +636,25 @@ struct MangaDetailContentView: View {
                     ? FlareAppleUILocalization.string("manga_detail_mark_unread", fallback: "Mark as unread")
                     : FlareAppleUILocalization.string("manga_detail_mark_read", fallback: "Mark as read")
 
-                ListCardView(index: index, totalCount: chapters.count) {
-                    MangaChapterRowView(
-                        item: item,
-                        showsTrailingMenu: false,
-                        detailURL: detail.url,
-                        style: .listPlain,
-                        onClick: {
-                            if item.chapter.locked {
-                                lockedPromptChapter = item.chapter
-                            } else {
-                                onNavigate(.mangaReader(detail.accountType, detail.mangaKey, item.chapter.id, nil))
-                            }
-                        },
-                        onSetRead: { isRead in
-                            onSetChapterRead(item.chapter.id, isRead)
+                IOSMangaChapterRowView(
+                    item: item,
+                    index: index,
+                    totalCount: chapters.count,
+                    onClick: {
+                        if item.chapter.locked {
+                            lockedPromptChapter = item.chapter
+                        } else {
+                            onNavigate(.mangaReader(detail.accountType, detail.mangaKey, item.chapter.id, nil))
                         }
-                    )
-                }
+                    }
+                )
                 .listRowSeparator(.hidden)
                 .listRowInsets(
                     EdgeInsets(
                         top: 0,
-                        leading: TimelineHorizontalInsets.card,
-                        bottom: 0,
-                        trailing: TimelineHorizontalInsets.card
+                        leading: 16,
+                        bottom: index == chapters.count - 1 ? 16 : 0,
+                        trailing: 16
                     )
                 )
                 .listRowBackground(Color.clear)
@@ -644,17 +705,33 @@ struct MangaDetailContentView: View {
 
     private func regularSplitBody(detail: UiMangaDetail) -> some View {
         GeometryReader { proxy in
-            let metaWidth = min(max(proxy.size.width * 0.36, 320), 400)
+            let metaWidth = min(max(proxy.size.width * 0.36, 320), 380)
+            let estimatedRightWidth = max(proxy.size.width - metaWidth - 1, 0)
+            let effectiveRightWidth = regularRightPaneWidth > 0 ? regularRightPaneWidth : estimatedRightWidth
+            let usesChapterGrid = IOSMangaChapterGridLayout.usesMultiColumnGrid(forPaneWidth: effectiveRightWidth)
+
             HStack(spacing: 0) {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        heroHeader(detail: detail, usesCardSurface: true)
+                    VStack(alignment: .leading, spacing: 0) {
+                        heroHeader(detail: detail, coverSize: CGSize(width: 136, height: 204))
+                            .background {
+                                MangaBlurredCoverBackdropView(
+                                    cover: detail.cover,
+                                    targetBackgroundColor: .flareSystemGroupedBackground,
+                                    style: .atmospheric
+                                )
+                            }
+
                         if hasSynopsisOrTags(detail) {
-                            MangaSynopsisAndTagsCardView(detail: detail, translation: translation)
+                            Divider()
+                                .padding(.horizontal, 16)
+
+                            IOSMangaEditorialSynopsisAndTagsView(detail: detail, translation: translation)
+                                .padding(16)
                         }
                     }
-                    .padding(16)
                 }
+                .detectScrolling()
                 .frame(width: metaWidth)
                 .frame(maxHeight: .infinity)
 
@@ -675,16 +752,72 @@ struct MangaDetailContentView: View {
 
                     switch activeTab {
                     case .chapters:
-                        List {
-                            chaptersListRows(detail: detail)
+                        if usesChapterGrid {
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    IOSMangaChaptersHeaderView(
+                                        chapterGroups: detail.chapterGroups,
+                                        selectedGroupId: selectedGroupId,
+                                        chapterSortDescending: chapterSortDescending,
+                                        chapterCount: chapters.count,
+                                        onSelectGroup: onSelectGroup,
+                                        onToggleSort: onToggleSort
+                                    )
+
+                                    if chapters.isEmpty {
+                                        Text(
+                                            verbatim: FlareAppleUILocalization.string(
+                                                "manga_detail_empty_chapters",
+                                                fallback: "No chapters available"
+                                            )
+                                        )
+                                        .font(.subheadline)
+                                        .flareSecondaryText()
+                                        .padding(.vertical, 16)
+                                    } else {
+                                        LazyVGrid(
+                                            columns: IOSMangaChapterGridLayout.columns,
+                                            alignment: .leading,
+                                            spacing: IOSMangaChapterGridLayout.columnSpacing
+                                        ) {
+                                            ForEach(chapters, id: \.chapter.id) { item in
+                                                IOSMangaChapterGridCardView(
+                                                    item: item,
+                                                    detailURL: detail.url,
+                                                    onClick: {
+                                                        if item.chapter.locked {
+                                                            lockedPromptChapter = item.chapter
+                                                        } else {
+                                                            onNavigate(.mangaReader(detail.accountType, detail.mangaKey, item.chapter.id, nil))
+                                                        }
+                                                    },
+                                                    onSetRead: { isRead in
+                                                        onSetChapterRead(item.chapter.id, isRead)
+                                                    },
+                                                    onOpenExternal: openExternal
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                .padding(IOSMangaChapterGridLayout.horizontalPadding)
+                            }
+                            .refreshable {
+                                onRefresh()
+                            }
+                            .detectScrolling()
+                        } else {
+                            List {
+                                chaptersListRows(detail: detail)
+                            }
+                            .listStyle(.plain)
+                            .scrollContentBackground(.hidden)
+                            .listRowSpacing(0)
+                            .refreshable {
+                                onRefresh()
+                            }
+                            .detectScrolling()
                         }
-                        .listStyle(.plain)
-                        .scrollContentBackground(.hidden)
-                        .listRowSpacing(2)
-                        .refreshable {
-                            onRefresh()
-                        }
-                        .detectScrolling()
 
                     case .comments:
                         if let comments {
@@ -710,17 +843,22 @@ struct MangaDetailContentView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onGeometryChange(for: CGFloat.self) { rightProxy in
+                    rightProxy.size.width
+                } action: { width in
+                    regularRightPaneWidth = width
+                }
             }
         }
     }
 
-    private func heroHeader(detail: UiMangaDetail, usesCardSurface: Bool) -> some View {
+    private func heroHeader(detail: UiMangaDetail, coverSize: CGSize) -> some View {
         IOSMangaHeroHeaderView(
             detail: detail,
             primaryReadTarget: primaryReadTarget,
-            readChapterCount: chapters.reduce(0) { $0 + ($1.isRead ? 1 : 0) },
+            readChapterCount: readChapterCount,
             totalChapterCount: chapters.count,
-            coverSize: usesCardSurface ? CGSize(width: 136, height: 204) : CGSize(width: 152, height: 228),
+            coverSize: coverSize,
             onOpenCover: { cover in
                 onNavigate(.mediaRaw([cover], 0, cover.previewUrl))
             },
@@ -801,6 +939,16 @@ struct IOSMangaCompactBackdropFramePreferenceKey: PreferenceKey {
 }
 
 struct IOSMangaCompactHeroVisiblePreferenceKey: PreferenceKey {
+    static var defaultValue: Bool? { nil }
+
+    static func reduce(value: inout Bool?, nextValue: () -> Bool?) {
+        if let next = nextValue() {
+            value = next
+        }
+    }
+}
+
+struct IOSMangaCompactNavReadCTAVisiblePreferenceKey: PreferenceKey {
     static var defaultValue: Bool? { nil }
 
     static func reduce(value: inout Bool?, nextValue: () -> Bool?) {
