@@ -97,28 +97,14 @@ struct HomeTimelineScreen: View {
                         let tab = (selectedTabId ?? presenter.state.initialSelectedTabId).flatMap { id in
                             tabs.first { $0.id == id }
                         } ?? tabs[0]
-                        let resolvedTimelineAppearance =
-                            tab.resolveTimelineAppearance(base: timelineAppearance)
-                        ZStack {
-                            TimelineScreen(
-                                tabItem: tab,
-                                allowGalleryMode: true,
-                                isHomeTimeline: true,
-                                accessoryItems: resolvedTimelineAppearance.timelineDisplayMode == .gallery
-                                    ? []
-                                    : changeLogAccessoryItems
-                            )
-                                .id("\(tab.id):\(tab.contentSourceKey)")
+                        HomeTimelinePager(
+                            tabs: tabs,
+                            selectedTabID: tab.id,
+                            onSelectTab: { selectedTabId = $0 }
+                        ) { item, isActive in
+                            timelinePage(for: item, isActive: isActive)
                         }
-                        .safeAreaInset(edge: .top, spacing: 0) {
-                            if resolvedTimelineAppearance.timelineDisplayMode == .gallery,
-                               shouldShowChangeLog {
-                                ChangeLogNotice(version: currentVersion) {
-                                    changeLogPresenter.state.dismissChangeLog()
-                                }
-                                .transition(.move(edge: .top).combined(with: .opacity))
-                            }
-                        }
+                        .ignoresSafeArea(edges: .vertical)
                         .onChange(of: tabs.map { $0.id }, initial: true) { _, tabIds in
                             if let selectedTabId, tabIds.contains(selectedTabId) {
                                 return
@@ -229,6 +215,26 @@ struct HomeTimelineScreen: View {
                         .modifier(ScrollMinimizingNavigationBar())
                     }
                 }
+            }
+        }
+    }
+
+    // The change log is a single hosted view, so only the visible tab shows it.
+    @ViewBuilder
+    private func timelinePage(for tab: UiTimelineTabItem, isActive: Bool) -> some View {
+        let isGallery = tab.resolveTimelineAppearance(base: timelineAppearance).timelineDisplayMode == .gallery
+        TimelineScreen(
+            tabItem: tab,
+            allowGalleryMode: true,
+            isHomeTimeline: true,
+            accessoryItems: isActive && !isGallery ? changeLogAccessoryItems : []
+        )
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if isActive, isGallery, shouldShowChangeLog {
+                ChangeLogNotice(version: currentVersion) {
+                    changeLogPresenter.state.dismissChangeLog()
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
     }
