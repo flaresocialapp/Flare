@@ -45,6 +45,7 @@ val blueskyLexicons by configurations.creating {
 val selectLexicons by tasks.registering(SelectLexiconsTask::class) {
     schemaArchives.from(blueskyLexicons)
     rootsFile.set(layout.projectDirectory.file("lexicon-roots.txt"))
+    pruningConfigFile.set(layout.projectDirectory.file("lexicon-pruning.json"))
     outputDirectory.set(layout.buildDirectory.dir("selected-lexicons"))
 }
 
