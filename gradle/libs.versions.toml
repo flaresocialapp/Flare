@@ -96,7 +96,7 @@ koog-agents-features-event-handler = { module = "moe.tlaster.koog:agents-feature
 koog-agents-features-memory = { module = "moe.tlaster.koog:agents-features-memory", version.ref = "koog" }
 koog-http-client-ktor = { module = "moe.tlaster.koog:http-client-ktor", version.ref = "koog" }
 koog-prompt-executor-model = { module = "moe.tlaster.koog:prompt-executor-model", version.ref = "koog" }
-koog-prompt-executor-openai-client = { module = "moe.tlaster.koog:prompt-executor-openai-client", version.ref = "koog" }
+koog-prompt-executor-clients = { module = "moe.tlaster.koog:prompt-executor-clients", version.ref = "koog" }
 lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle-runtime-ktx" }
 lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycle-runtime-ktx" }
 activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activity-compose" }

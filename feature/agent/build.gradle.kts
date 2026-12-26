@@ -51,7 +51,7 @@ kotlin {
                         libs.koog.agents.core,
                         libs.koog.agents.features.event.handler,
                         libs.koog.agents.features.memory,
-                        libs.koog.prompt.executor.openai.client,
+                        libs.koog.prompt.executor.clients,
                         libs.koog.prompt.executor.model,
                         libs.koog.http.client.ktor,
                     )
