@@ -59,7 +59,12 @@ final class TimelinePageDisplayTests: XCTestCase {
             self.findViewController(ofType: UITimelineCollectionViewController.self, in: listHost) != nil
         }
         XCTAssertNil(findViewController(ofType: UIGalleryTimelineController.self, in: listHost))
-        XCTAssertNotNil(findViewController(ofType: UITimelineCollectionViewController.self, in: listHost))
+        let listController = try XCTUnwrap(findViewController(ofType: UITimelineCollectionViewController.self, in: listHost))
+        XCTAssertEqual(
+            TimelineUIKitAppearance.backgroundColor(displayMode: .gallery, isMultipleColumn: false),
+            .systemGroupedBackground
+        )
+        XCTAssertEqual(listController.view.backgroundColor, .systemGroupedBackground)
     }
 
     private func makePage(display: TimelinePageDisplay) -> DeeplinkRoute.TimelinePage {

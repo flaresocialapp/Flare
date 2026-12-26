@@ -90,9 +90,13 @@ class DeeplinkRouteTest {
 
     @Test
     fun temporaryTimelinePageDecodesLegacyEightFieldProtobufAsList() {
-        val legacyUri =
+        // Legacy payload with fields 1..7 (field 8 detailStatusKey omitted/null, no field 9 display)
+        val legacyWithoutDetailKeyUri =
             "flare://0a9c020a386465762e64696d656e73696f6e2e666c6172652e75692e726f7574652e446565706c696e6b526f7574652e54696d656c696e652e5061676512df010a450a2e6465762e64696d656e73696f6e2e666c6172652e6d6f64656c2e4163636f756e74547970652e537065636966696312130a110a026d65120b6578616d706c652e636f6d12126465762e6578616d706c652e706c7567696e1a0d4578616d706c65506c7567696e220c7061636b6167652d686173682a077265706c69657332330a276465762e64696d656e73696f6e2e666c6172652e75692e6d6f64656c2e5569546578742e52617712080a06e59b9ee5a48d3a170a08706172656e744964120b636f6d6d656e743a3132333a0e0a04736f727412066f6c64657374"
-        val expected =
+        // Legacy payload with all 8 pre-display fields present (field 8 = detailStatusKey, no field 9 display)
+        val legacyWithDetailKeyUri =
+            "flare://0ab8020a386465762e64696d656e73696f6e2e666c6172652e75692e726f7574652e446565706c696e6b526f7574652e54696d656c696e652e5061676512fb010a450a2e6465762e64696d656e73696f6e2e666c6172652e6d6f64656c2e4163636f756e74547970652e537065636966696312130a110a026d65120b6578616d706c652e636f6d12126465762e6578616d706c652e706c7567696e1a0d4578616d706c65506c7567696e220c7061636b6167652d686173682a077265706c69657332330a276465762e64696d656e73696f6e2e666c6172652e75692e6d6f64656c2e5569546578742e52617712080a06e59b9ee5a48d3a170a08706172656e744964120b636f6d6d656e743a3132333a0e0a04736f727412066f6c64657374421a0a0b636f6d6d656e743a313233120b6578616d706c652e636f6d"
+        val baseExpected =
             DeeplinkRoute.Timeline.Page(
                 accountType = AccountType.Specific(MicroBlogKey("me", "example.com")),
                 pluginId = "dev.example.plugin",
@@ -103,9 +107,16 @@ class DeeplinkRouteTest {
                 parameters = mapOf("parentId" to "comment:123", "sort" to "oldest"),
                 display = TimelinePageDisplay.List,
             )
-        val parsed = assertIs<DeeplinkRoute.Timeline.Page>(DeeplinkRoute.parse(legacyUri))
-        assertEquals(expected, parsed)
-        assertEquals(TimelinePageDisplay.List, parsed.display)
+        val parsedWithoutDetail = assertIs<DeeplinkRoute.Timeline.Page>(DeeplinkRoute.parse(legacyWithoutDetailKeyUri))
+        assertEquals(baseExpected, parsedWithoutDetail)
+        assertNull(parsedWithoutDetail.detailStatusKey)
+        assertEquals(TimelinePageDisplay.List, parsedWithoutDetail.display)
+
+        val expectedDetailKey = MicroBlogKey("comment:123", "example.com")
+        val parsedWithDetail = assertIs<DeeplinkRoute.Timeline.Page>(DeeplinkRoute.parse(legacyWithDetailKeyUri))
+        assertEquals(baseExpected.copy(detailStatusKey = expectedDetailKey), parsedWithDetail)
+        assertEquals(expectedDetailKey, parsedWithDetail.detailStatusKey)
+        assertEquals(TimelinePageDisplay.List, parsedWithDetail.display)
     }
 
     @Test

@@ -1390,7 +1390,12 @@ class PluginWireMapperV1Test {
                         ),
                     ),
             )
-        val mappedTags = mapper.manga(manga).tagGroups.single().tags
+        val mappedTags =
+            mapper
+                .manga(manga)
+                .tagGroups
+                .single()
+                .tags
         val gridRoute =
             assertIs<DeeplinkRoute.Timeline.Page>(
                 DeeplinkRoute.parse(assertIs<ClickEvent.Deeplink>(mappedTags[0].clickEvent).url),
@@ -1404,7 +1409,14 @@ class PluginWireMapperV1Test {
         assertEquals(TimelinePageDisplay.List, listRoute.display)
 
         val withoutTimelinePage = createMapper(MicroBlogKey("me", "local.example"), timelinePageAvailable = false)
-        assertEquals(ClickEvent.Noop, withoutTimelinePage.manga(manga).tagGroups.single().tags[0].clickEvent)
+        val disabledTagEvent =
+            withoutTimelinePage
+                .manga(manga)
+                .tagGroups
+                .single()
+                .tags[0]
+                .clickEvent
+        assertEquals(ClickEvent.Noop, disabledTagEvent)
     }
 
     private fun createMapper(
