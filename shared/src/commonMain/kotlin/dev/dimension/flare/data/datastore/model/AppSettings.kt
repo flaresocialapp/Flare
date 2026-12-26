@@ -7,7 +7,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 public data class AppSettings(
-    val version: String,
+    val version: String = "",
     val aiConfig: AiConfig = AiConfig(),
     val language: String = "",
     val translateConfig: TranslateConfig = TranslateConfig(),
