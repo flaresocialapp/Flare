@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.mapLatest
+import org.koin.core.annotation.Provided
 import org.koin.core.annotation.Single
 
 internal data class SharedHomeMatch(
@@ -34,7 +35,7 @@ internal data class SharedHomeMatch(
 internal class SharedHomeCacheResolver(
     private val settingsRepository: SettingsRepository,
     private val appDatabase: AppDatabase,
-    private val platformRegistry: PlatformRegistry,
+    @Provided private val platformRegistry: PlatformRegistry,
     private val timelineResolver: TimelineResolver,
     private val refreshSessions: HomeTimelineRefreshSessions,
 ) {

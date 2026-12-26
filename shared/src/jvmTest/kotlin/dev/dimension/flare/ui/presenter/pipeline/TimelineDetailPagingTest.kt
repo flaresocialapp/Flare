@@ -233,6 +233,99 @@ class TimelineDetailPagingTest {
             }
         }
 
+    @Test
+    fun rememberDetailPagingStateFromFactoriesClearsStaleItemsOnThrowingFactoryAndRecovers() =
+        runBlocking {
+            val main = Executors.newSingleThreadExecutor { Thread(it, "detail-paging-stale-error-test") }.asCoroutineDispatcher()
+            Dispatchers.setMain(main)
+            val scope = CoroutineScope(main + SupervisorJob())
+            val cacheDb =
+                Room
+                    .memoryDatabaseBuilder<CacheDatabase>()
+                    .setDriver(createDatabaseDriver())
+                    .setQueryCoroutineContext(Dispatchers.IO)
+                    .build()
+            startKoin {
+                modules(
+                    module {
+                        testSingle { cacheDb }
+                        testSingle<PlatformFormatter> { TestFormatter() }
+                    },
+                )
+            }
+            try {
+                withContext(main) {
+                    withTimeout(10_000) {
+                        val initialPost = createSamplePost(id = "initial", text = "initial")
+                        val recoveredPost = createSamplePost(id = "recovered", text = "recovered")
+                        val factoryFlow =
+                            MutableStateFlow<() -> RemoteLoader<UiTimelineV2>> {
+                                object : RemoteLoader<UiTimelineV2> {
+                                    override suspend fun load(
+                                        pageSize: Int,
+                                        request: PagingRequest,
+                                    ): PagingResult<UiTimelineV2> =
+                                        PagingResult(
+                                            data = listOf(initialPost),
+                                            endOfPaginationReached = true,
+                                        )
+                                }
+                            }
+                        val states = MutableStateFlow<PagingState<UiTimelineV2>?>(null)
+
+                        scope.launch {
+                            moleculeFlow(RecompositionMode.Immediate) {
+                                rememberDetailPagingStateFromFactories(loaderFactoryFlow = factoryFlow)
+                            }.collect { state ->
+                                states.value = state
+                            }
+                        }
+
+                        val loaded =
+                            states
+                                .filterNotNull()
+                                .first { state ->
+                                    state is PagingState.Success && state.itemCount == 1
+                                } as PagingState.Success
+                        assertEquals(initialPost.statusKey, loaded.peek(0)?.statusKey)
+
+                        factoryFlow.value = {
+                            throw IllegalStateException("capability unavailable")
+                        }
+                        states.filterNotNull().first { it is PagingState.Error }
+
+                        factoryFlow.value = {
+                            object : RemoteLoader<UiTimelineV2> {
+                                override suspend fun load(
+                                    pageSize: Int,
+                                    request: PagingRequest,
+                                ): PagingResult<UiTimelineV2> =
+                                    PagingResult(
+                                        data = listOf(recoveredPost),
+                                        endOfPaginationReached = true,
+                                    )
+                            }
+                        }
+                        val recovered =
+                            states
+                                .filterNotNull()
+                                .first { state ->
+                                    state is PagingState.Success &&
+                                        state.itemCount == 1 &&
+                                        state.peek(0)?.statusKey == recoveredPost.statusKey
+                                } as PagingState.Success
+                        assertEquals(recoveredPost.statusKey, recovered.peek(0)?.statusKey)
+                    }
+                }
+            } finally {
+                scope.coroutineContext.job.cancelAndJoin()
+                cacheDb.close()
+                stopKoin()
+                Dispatchers.resetMain()
+                main.close()
+            }
+        }
+
     private fun card(id: String): UiPluginWidgetCard =
         UiPluginWidgetCard(
             pluginId = "org.example.plugin",

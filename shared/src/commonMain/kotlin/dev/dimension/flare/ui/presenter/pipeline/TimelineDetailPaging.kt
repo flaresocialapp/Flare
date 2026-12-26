@@ -17,8 +17,6 @@ import dev.dimension.flare.common.collectAsPagingItems
 import dev.dimension.flare.common.emptyFlow
 import dev.dimension.flare.data.database.cache.CacheDatabase
 import dev.dimension.flare.data.datasource.microblog.paging.CacheableRemoteLoader
-import dev.dimension.flare.data.datasource.microblog.paging.PagingRequest
-import dev.dimension.flare.data.datasource.microblog.paging.PagingResult
 import dev.dimension.flare.data.datasource.microblog.paging.RemoteLoader
 import dev.dimension.flare.data.datasource.microblog.paging.toTimelinePagingSource
 import dev.dimension.flare.data.datasource.microblog.pagingConfig
@@ -300,14 +298,6 @@ internal fun rememberBoundTimelineItems(
         nextCurrent to nextHeader
     }
 }
-
-internal fun failingRemoteLoader(error: Throwable): RemoteLoader<UiTimelineV2> =
-    object : RemoteLoader<UiTimelineV2> {
-        override suspend fun load(
-            pageSize: Int,
-            request: PagingRequest,
-        ): PagingResult<UiTimelineV2> = throw error
-    }
 
 private fun createDetailPipeline(
     profile: TimelinePipelineProfile,

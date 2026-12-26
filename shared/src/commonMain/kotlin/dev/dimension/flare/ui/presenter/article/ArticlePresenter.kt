@@ -32,7 +32,6 @@ import dev.dimension.flare.ui.model.takeSuccess
 import dev.dimension.flare.ui.model.withProxy
 import dev.dimension.flare.ui.presenter.PresenterBase
 import dev.dimension.flare.ui.presenter.pipeline.detailPagingFlow
-import dev.dimension.flare.ui.presenter.pipeline.failingRemoteLoader
 import dev.dimension.flare.ui.presenter.pipeline.rememberDetailPagingStateFromFactories
 import dev.dimension.flare.ui.render.toUi
 import dev.dimension.flare.ui.route.DeeplinkRoute
@@ -64,9 +63,10 @@ public class ArticlePresenter(
     private val commentsLoaderFactoryFlow by lazy {
         serviceFlow.map { service ->
             {
-                service.capabilities.article
-                    ?.articleComments(articleKey)
-                    ?: failingRemoteLoader(IllegalStateException("Current service does not support article data source"))
+                val articleDataSource =
+                    service.capabilities.article
+                        ?: error("Current service does not support article data source")
+                articleDataSource.articleComments(articleKey)
             }
         }
     }

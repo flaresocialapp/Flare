@@ -47,6 +47,7 @@ import dev.dimension.flare.di.koinInject
 import dev.dimension.flare.model.MicroBlogKey
 import dev.dimension.flare.model.PlatformRegistry
 import dev.dimension.flare.model.ReferenceType
+import dev.dimension.flare.ui.model.TimelineReadingPosition
 import dev.dimension.flare.ui.model.UiMedia
 import dev.dimension.flare.ui.model.UiTimelineV2
 import dev.dimension.flare.ui.model.asTimelinePostItem
@@ -373,6 +374,8 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
             processedSnapshots = processedSnapshots,
             snapshot = processedSnapshot,
             controller = controller,
+            reading = reading,
+            target = target,
         )
     }
 
@@ -381,17 +384,19 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
         val session = collectSession()
         val processedSnapshot = session.snapshot
         val rawItems = session.controller.rawItems
-        val reading by viewport.collectAsState()
-        val target by remember(reading) { reading?.target ?: flowOf(null) }.collectAsState(null)
+        val reading = session.reading
+        val target = session.target
         val newContent by remember(reading) { reading?.hasNewContent ?: flowOf(false) }.collectAsState(false)
         val atLatest by remember(reading) { reading?.isAtLatest ?: flowOf(true) }.collectAsState(true)
         val refreshOnLaunch by startupRefresh.collectAsState()
         LaunchedEffect(reading) { reading?.restore() }
         LaunchedEffect(reading, target, processedSnapshot) {
+            val activeReading = reading ?: return@LaunchedEffect
+            if (target !== activeReading.target.value) return@LaunchedEffect
             val source = processedSnapshot.loadState.source
             if (source.refresh is LoadState.NotLoading) {
-                reading
-                    ?.cacheChanged(
+                activeReading
+                    .cacheChanged(
                         keys = processedSnapshot.entries.map { it.item.stableItemKey },
                         endOfCache = source.append.isEndOfList,
                         firstPostKey =
@@ -503,6 +508,8 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
         val processedSnapshots: MutableStateFlow<ProcessedTimelineSnapshot?>,
         val snapshot: ProcessedTimelineSnapshot,
         val controller: TimelinePagingController,
+        val reading: TimelineViewport?,
+        val target: TimelineReadingPosition?,
     )
 }
 

@@ -35,7 +35,6 @@ import dev.dimension.flare.ui.model.flattenUiState
 import dev.dimension.flare.ui.model.map
 import dev.dimension.flare.ui.model.toUi
 import dev.dimension.flare.ui.presenter.PresenterBase
-import dev.dimension.flare.ui.presenter.pipeline.failingRemoteLoader
 import dev.dimension.flare.ui.presenter.pipeline.rememberDetailPagingStateFromFactories
 import dev.dimension.flare.ui.presenter.status.LogStatusHistoryPresenter
 import kotlinx.coroutines.CancellationException
@@ -91,12 +90,10 @@ public class GalleryDetailPresenter(
     private val commentsLoaderFactoryFlow by lazy {
         serviceFlow.map { service ->
             {
-                runCatching {
-                    val galleryDataSource =
-                        service.capabilities.gallery
-                            ?: error("Current service does not support gallery data source")
-                    galleryDataSource.galleryComments(statusKey)
-                }.getOrElse(::failingRemoteLoader)
+                val galleryDataSource =
+                    service.capabilities.gallery
+                        ?: error("Current service does not support gallery data source")
+                galleryDataSource.galleryComments(statusKey)
             }
         }
     }
@@ -104,12 +101,10 @@ public class GalleryDetailPresenter(
     private val recommendationsLoaderFactoryFlow by lazy {
         serviceFlow.map { service ->
             {
-                runCatching {
-                    val galleryDataSource =
-                        service.capabilities.gallery
-                            ?: error("Current service does not support gallery data source")
-                    galleryDataSource.galleryRecommendations(statusKey)
-                }.getOrElse(::failingRemoteLoader)
+                val galleryDataSource =
+                    service.capabilities.gallery
+                        ?: error("Current service does not support gallery data source")
+                galleryDataSource.galleryRecommendations(statusKey)
             }
         }
     }
