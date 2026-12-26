@@ -2435,6 +2435,138 @@ final class MangaReaderAndDetailTests: XCTestCase {
         }
     }
 
+    func testIOSMangaChapterGridLayoutHeaderAndRows() async throws {
+        // Exact iPad multi-column grid breakpoint math (minColumnWidth = 240, spacing = 10, padding = 16*2)
+        XCTAssertEqual(IOSMangaChapterGridLayout.minColumnWidth, 240)
+        XCTAssertEqual(IOSMangaChapterGridLayout.columnSpacing, 10)
+        XCTAssertEqual(IOSMangaChapterGridLayout.innerWidth(forPaneWidth: 520), 488)
+        XCTAssertFalse(IOSMangaChapterGridLayout.usesMultiColumnGrid(forPaneWidth: 520))
+        XCTAssertFalse(IOSMangaChapterGridLayout.usesMultiColumnGrid(forPaneWidth: 521))
+        XCTAssertTrue(IOSMangaChapterGridLayout.usesMultiColumnGrid(forPaneWidth: 522))
+        XCTAssertTrue(IOSMangaChapterGridLayout.usesMultiColumnGrid(forPaneWidth: 700))
+
+        let ch0 = UiMangaChapter(id: "ch-0", title: "Chapter 0: Prologue", subtitle: "Vol. 1", uploadedAt: nil, locked: false, url: nil)
+        let ch1 = UiMangaChapter(id: "ch-1", title: "Chapter 1: Fog Harbor", subtitle: "Vol. 1", uploadedAt: nil, locked: false, url: nil)
+        let ch2 = UiMangaChapter(id: "ch-2", title: "Chapter 2: VIP Bonus", subtitle: "Preview", uploadedAt: nil, locked: true, url: nil)
+        let ch3 = UiMangaChapter(id: "ch-3", title: "Chapter 3: Open Sea", subtitle: nil, uploadedAt: nil, locked: false, url: nil)
+        let groups = [
+            UiMangaChapterGroup(id: "main", title: UiTextRaw(string: "Main Story"), chapters: [ch0, ch1, ch2, ch3]),
+            UiMangaChapterGroup(id: "extra", title: UiTextRaw(string: "Side Stories"), chapters: [ch0]),
+        ]
+
+        // Header shows selected group inside native Menu pill (not all groups as a wrapping pill wall)
+        var selectedGroupIds: [String] = []
+        let headerView = IOSMangaChaptersHeaderView(
+            chapterGroups: groups,
+            selectedGroupId: "main",
+            chapterSortDescending: true,
+            chapterCount: 42,
+            onSelectGroup: { selectedGroupIds.append($0) },
+            onToggleSort: {}
+        )
+        let headerText = try renderPDFText(headerView, width: 390, height: 80)
+        let chaptersLabel = FlareAppleUILocalization.string("manga_detail_chapters_title", fallback: "Chapters")
+        let descLabel = FlareAppleUILocalization.string("manga_detail_sort_descending", fallback: "Descending")
+        XCTAssertTrue(headerText.contains(chaptersLabel), headerText)
+        XCTAssertTrue(headerText.contains("42"), headerText)
+        XCTAssertTrue(headerText.contains(descLabel), headerText)
+        XCTAssertFalse(
+            headerText.contains("Side Stories"),
+            "Unselected chapter group must live inside native Menu instead of wrapping inline: \(headerText)"
+        )
+
+        // Inset Grouped chapter rows render metadata with middot separator and emit chapter frames
+        let items = [
+            UiMangaChapterItem(chapter: ch0, isRead: true, isCurrent: false, lastPageIndex: 19, pageCount: 20),
+            UiMangaChapterItem(chapter: ch1, isRead: false, isCurrent: true, lastPageIndex: 4, pageCount: 20),
+            UiMangaChapterItem(chapter: ch2, isRead: false, isCurrent: false, lastPageIndex: 0, pageCount: 0),
+            UiMangaChapterItem(chapter: ch3, isRead: false, isCurrent: false, lastPageIndex: 0, pageCount: 0),
+        ]
+        let rowsStack = VStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.chapter.id) { index, item in
+                IOSMangaChapterRowView(
+                    item: item,
+                    index: index,
+                    totalCount: items.count,
+                    onClick: {}
+                )
+            }
+        }
+        let rowsText = try renderPDFText(rowsStack, width: 390, height: 340)
+        XCTAssertTrue(rowsText.contains("Chapter 1: Fog Harbor"), rowsText)
+        XCTAssertTrue(rowsText.contains("Vol. 1"), rowsText)
+        XCTAssertTrue(rowsText.contains("5 / 20"), rowsText)
+        XCTAssertTrue(rowsText.contains("·"), rowsText)
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousKeyWindow?.makeKey()
+        }
+
+        // Multi-group header mounts a native Menu UIButton (showsMenuAsPrimaryAction)
+        let headerHost = UIHostingController(rootView: headerView)
+        window.rootViewController = headerHost
+        window.makeKeyAndVisible()
+        try await eventually(window: window) {
+            self.descendants(headerHost.view)
+                .compactMap { $0 as? UIButton }
+                .contains { $0.showsMenuAsPrimaryAction || $0.menu != nil }
+        }
+        // Single-group header renders its label inline without mounting a dropdown menu button
+        let singleGroupHeader = IOSMangaChaptersHeaderView(
+            chapterGroups: [groups[0]],
+            selectedGroupId: "main",
+            chapterSortDescending: false,
+            chapterCount: 4,
+            onSelectGroup: { _ in },
+            onToggleSort: {}
+        )
+        let singleGroupText = try renderPDFText(singleGroupHeader, width: 390, height: 80)
+        XCTAssertTrue(singleGroupText.contains("Main Story"), singleGroupText)
+        let singleHeaderHost = UIHostingController(rootView: singleGroupHeader)
+        window.rootViewController = singleHeaderHost
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertFalse(
+            descendants(singleHeaderHost.view)
+                .compactMap { $0 as? UIButton }
+                .contains { $0.showsMenuAsPrimaryAction || $0.menu != nil },
+            "Single-group chapter header must not mount a multi-group Menu dropdown"
+        )
+        XCTAssertTrue(selectedGroupIds.isEmpty)
+
+        var reportedFrames: [String: CGRect] = [:]
+        window.rootViewController = UIHostingController(
+            rootView: rowsStack.onPreferenceChange(MangaChapterFramesPreferenceKey.self) {
+                reportedFrames = $0
+            }
+        )
+        try await eventually(window: window) {
+            reportedFrames.count == items.count
+        }
+        XCTAssertNotNil(reportedFrames["ch-0"])
+        XCTAssertNotNil(reportedFrames["ch-1"])
+        XCTAssertNotNil(reportedFrames["ch-2"])
+        XCTAssertNotNil(reportedFrames["ch-3"])
+
+        // Loading skeleton renders non-zero fitting geometry in both compact and regular widths
+        let compactSkeletonSize = UIHostingController(
+            rootView: IOSMangaDetailLoadingView(isRegularWidth: false)
+        ).sizeThatFits(in: CGSize(width: 390, height: 844))
+        XCTAssertGreaterThan(compactSkeletonSize.height, 300)
+
+        let regularSkeletonSize = UIHostingController(
+            rootView: IOSMangaDetailLoadingView(isRegularWidth: true)
+        ).sizeThatFits(in: CGSize(width: 1024, height: 768))
+        XCTAssertGreaterThan(regularSkeletonSize.width, 600)
+        XCTAssertGreaterThan(regularSkeletonSize.height, 300)
+    }
+
     func testIOSReaderChapterSheetMoreMenuAndSpreadPageActions() async throws {
         let ch1 = UiMangaChapter(id: "ch-1", title: "Chapter 1: Dawn", subtitle: "Vol. 1", uploadedAt: nil, locked: false, url: "https://manga.example/ch/1")
         let ch2 = UiMangaChapter(id: "ch-2", title: "Chapter 2: Horizon", subtitle: "Vol. 1", uploadedAt: nil, locked: false, url: "https://manga.example/ch/2")

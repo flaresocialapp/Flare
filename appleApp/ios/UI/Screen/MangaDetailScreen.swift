@@ -219,7 +219,7 @@ struct MangaDetailContentView: View {
             ListErrorView(error: error, onRetry: onRetry)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } loadingContent: {
-            IOSMangaDetailLoadingView()
+            IOSMangaDetailLoadingView(isRegularWidth: isRegularWidth)
         }
         .environment(\.timelineAppearance, timelineAppearance.mangaCardTimeline())
         .flareTextBackground(.flareSystemGroupedBackground)
@@ -925,25 +925,6 @@ private struct IOSMangaRecommendationsSection: View {
                 }
             }
         }
-    }
-}
-
-private struct IOSMangaDetailLoadingView: View {
-    var body: some View {
-        VStack(spacing: 12) {
-            RoundedRectangle(cornerRadius: 14)
-                .fill(.placeholder)
-                .frame(height: 210)
-            RoundedRectangle(cornerRadius: 14)
-                .fill(.placeholder)
-                .frame(height: 120)
-            RoundedRectangle(cornerRadius: 14)
-                .fill(.placeholder)
-                .frame(height: 180)
-            Spacer()
-        }
-        .padding(16)
-        .redacted(reason: .placeholder)
     }
 }
 
