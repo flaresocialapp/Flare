@@ -203,23 +203,52 @@ internal class PluginWidgetEnricher(
 }
 
 internal class ItemAccessObserverEnricher : TimelineEnricher {
-    private val pendingObserver = AtomicReference<ItemAccessObserver?>(null)
-    private val activeObserver = AtomicReference<ItemAccessObserver?>(null)
+    private val state = AtomicReference(ObserverState())
 
     fun setPendingObserver(observer: ItemAccessObserver?) {
-        pendingObserver.store(observer)
+        updateState { current ->
+            if (current.pending === observer) current else current.copy(pending = observer)
+        }
     }
 
     fun onRefreshPresented() {
-        activeObserver.store(pendingObserver.load())
+        updateState { current ->
+            if (current.active === current.pending) current else current.copy(active = current.pending)
+        }
     }
 
     fun clearObserver(observer: ItemAccessObserver?) {
-        pendingObserver.compareAndSet(observer, null)
-        activeObserver.compareAndSet(observer, null)
+        updateState { current ->
+            val nextPending = if (current.pending === observer) null else current.pending
+            val nextActive = if (current.active === observer) null else current.active
+            if (nextPending === current.pending && nextActive === current.active) {
+                current
+            } else {
+                ObserverState(pending = nextPending, active = nextActive)
+            }
+        }
     }
 
     override fun onItemAccessed(item: UiTimelineV2) {
-        activeObserver.load()?.onItemAccessed(item)
+        state.load().active?.onItemAccessed(item)
     }
+
+    override fun onSourceReset() {
+        state.store(ObserverState())
+    }
+
+    private inline fun updateState(transform: (ObserverState) -> ObserverState) {
+        while (true) {
+            val current = state.load()
+            val next = transform(current)
+            if (next === current || state.compareAndSet(current, next)) {
+                return
+            }
+        }
+    }
+
+    private data class ObserverState(
+        val pending: ItemAccessObserver? = null,
+        val active: ItemAccessObserver? = null,
+    )
 }

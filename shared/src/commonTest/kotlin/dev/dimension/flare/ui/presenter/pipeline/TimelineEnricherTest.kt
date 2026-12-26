@@ -28,7 +28,9 @@ import dev.dimension.flare.ui.model.createSamplePost
 import dev.dimension.flare.ui.render.toUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,6 +40,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.koin.core.context.stopKoin
 import org.koin.dsl.module
 import kotlin.test.AfterTest
@@ -209,7 +212,38 @@ class TimelineEnricherTest {
         enricher.clearObserver(obs2)
         enricher.onItemAccessed(post2)
         assertEquals(listOf(post3.statusKey, post1.statusKey), obs2.accessed)
+
+        enricher.setPendingObserver(obs1)
+        enricher.onRefreshPresented()
+        enricher.setPendingObserver(obs2)
+        enricher.onSourceReset()
+        enricher.onItemAccessed(post1)
+        enricher.onRefreshPresented()
+        enricher.onItemAccessed(post2)
+        assertEquals(listOf(post1.statusKey, post2.statusKey), obs1.accessed)
+        assertEquals(listOf(post3.statusKey, post1.statusKey), obs2.accessed)
     }
+
+    @Test
+    fun itemAccessObserverEnricherNeverLeaksClearedObserverWhenRacingWithRefreshPresented() =
+        runTest {
+            val post = createSamplePost(id = "race-post")
+            withContext(Dispatchers.Default) {
+                repeat(2_000) {
+                    val enricher = ItemAccessObserverEnricher()
+                    val observer = RecordingItemAccessObserver()
+                    enricher.setPendingObserver(observer)
+                    coroutineScope {
+                        launch { enricher.onRefreshPresented() }
+                        launch { enricher.clearObserver(observer) }
+                    }
+                    enricher.onItemAccessed(post)
+                    enricher.onRefreshPresented()
+                    enricher.onItemAccessed(post)
+                    assertTrue(observer.accessed.isEmpty())
+                }
+            }
+        }
 
     @Test
     fun preTranslationEnricherEnqueuesDistinctStatusesAfterCommit() {
