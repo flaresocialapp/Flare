@@ -77,6 +77,10 @@ class TimelinePageRefreshTest : RobolectricTest() {
         assertEquals(false, gridResolved.showMedia)
         assertEquals(true, gridResolved.expandContentWarning)
 
+        val listUnderPlain = TimelinePagePresenter.appearance(globalPlain, listPage)
+        assertEquals(TimelineDisplayMode.Plain, listUnderPlain.timelineDisplayMode)
+        assertEquals(Int.MAX_VALUE, listUnderPlain.lineLimit)
+
         val globalCard = globalPlain.copy(timelineDisplayMode = TimelineDisplayMode.Card)
         val listUnderCard = TimelinePagePresenter.appearance(globalCard, listPage)
         assertEquals(TimelineDisplayMode.Card, listUnderCard.timelineDisplayMode)

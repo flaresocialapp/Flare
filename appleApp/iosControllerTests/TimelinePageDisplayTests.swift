@@ -29,7 +29,7 @@ final class TimelinePageDisplayTests: XCTestCase {
         XCTAssertEqual(listResolved.galleryContentDisplay, .hide)
     }
 
-    func testTimelinePageContentViewMountsGalleryForGridAndSingleColumnListForList() async throws {
+    func testTimelinePageScreenMountsGalleryForGridAndSingleColumnListForList() async throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
         window.makeKeyAndVisible()
         defer {
@@ -119,6 +119,6 @@ final class TimelinePageDisplayTests: XCTestCase {
             try await Task.sleep(nanoseconds: 25_000_000)
         }
         window.layoutIfNeeded()
-        XCTAssertTrue(condition(), "Timed out waiting for TimelinePageContentView child view controller")
+        XCTAssertTrue(condition(), "Timed out waiting for TimelinePageScreen child view controller")
     }
 }

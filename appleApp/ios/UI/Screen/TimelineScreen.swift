@@ -111,26 +111,9 @@ struct ListTimelineScreen:  View {
     }
 }
 
-struct TimelinePageContentView: View {
-    let page: DeeplinkRoute.TimelinePage
-    let listState: PagingState<UiTimelineV2>
-    let key: String
-    @Environment(\.timelineAppearance) private var timelineAppearance
-
-    var body: some View {
-        UITimelinePagingView(
-            data: listState,
-            detailStatusKey: page.detailStatusKey,
-            key: key,
-            allowGalleryMode: TimelinePagePresenter.companion.allowsGalleryMode(page: page),
-            columnPolicy: .single
-        )
-        .environment(\.timelineAppearance, TimelinePagePresenter.companion.appearance(base: timelineAppearance, page: page))
-    }
-}
-
 struct TimelinePageScreen: View {
     let page: DeeplinkRoute.TimelinePage
+    @Environment(\.timelineAppearance) private var timelineAppearance
     @State private var presenter: KotlinPresenter<TimelinePagePresenterState>
 
     init(page: DeeplinkRoute.TimelinePage) {
@@ -139,11 +122,14 @@ struct TimelinePageScreen: View {
     }
 
     var body: some View {
-        TimelinePageContentView(
-            page: page,
-            listState: presenter.state.listState,
-            key: presenter.key
+        UITimelinePagingView(
+            data: presenter.state.listState,
+            detailStatusKey: page.detailStatusKey,
+            key: presenter.key,
+            allowGalleryMode: TimelinePagePresenter.companion.allowsGalleryMode(page: page),
+            columnPolicy: .single
         )
+        .environment(\.timelineAppearance, TimelinePagePresenter.companion.appearance(base: timelineAppearance, page: page))
         .navigationTitle(page.title.text)
         .refreshable { try? await presenter.state.refreshSuspend() }
         .onAppear { presenter.state.setActive(active: true) }
