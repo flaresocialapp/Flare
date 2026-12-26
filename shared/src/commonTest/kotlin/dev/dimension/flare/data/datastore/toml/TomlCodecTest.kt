@@ -277,6 +277,45 @@ class TomlCodecTest {
     }
 
     @Test
+    fun encodesRootAndNestedNonTableEntriesBeforeTablesRegardlessOfInsertionOrder() {
+        val input =
+            buildJsonObject {
+                putJsonObject("app") {
+                    putJsonObject("sub") {
+                        put("enabled", true)
+                    }
+                    put("language", "ja")
+                }
+                putJsonArray("migrated_legacy_files") {
+                    add("app_settings.pb")
+                    add("proxy_settings.pb")
+                }
+                put("flag", true)
+            }
+
+        val encoded = codec.encode(input)
+        val decoded = codec.parse(encoded)
+
+        assertEquals(
+            buildJsonObject {
+                put("schema_version", 1L)
+                putJsonArray("migrated_legacy_files") {
+                    add("app_settings.pb")
+                    add("proxy_settings.pb")
+                }
+                put("flag", true)
+                putJsonObject("app") {
+                    put("language", "ja")
+                    putJsonObject("sub") {
+                        put("enabled", true)
+                    }
+                }
+            },
+            decoded,
+        )
+    }
+
+    @Test
     fun throwsTomlParseExceptionOnMalformedSyntax() {
         assertFailsWith<TomlParseException> { codec.parse("[unclosed") }
         assertFailsWith<TomlParseException> { codec.parse("key = \"unterminated") }

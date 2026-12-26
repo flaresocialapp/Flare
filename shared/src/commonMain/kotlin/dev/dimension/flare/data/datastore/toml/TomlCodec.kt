@@ -117,9 +117,18 @@ internal object DefaultTomlCodec : TomlCodec {
         val content =
             buildMap<String, TomlElement>(source.size + 1) {
                 put(SCHEMA_VERSION_KEY, TomlLiteral(schemaVersion))
+                val deferredTables = ArrayList<Pair<String, TomlElement>>()
                 for ((key, value) in source.entries) {
                     if (key == SCHEMA_VERSION_KEY) continue
-                    value.toTomlElementOrNull()?.let { put(key, it) }
+                    val element = value.toTomlElementOrNull() ?: continue
+                    if (element.isTableHeaderEntry()) {
+                        deferredTables += key to element
+                    } else {
+                        put(key, element)
+                    }
+                }
+                for ((key, element) in deferredTables) {
+                    put(key, element)
                 }
             }
         return TomlTable(content)
@@ -129,12 +138,28 @@ internal object DefaultTomlCodec : TomlCodec {
         val source = this
         val content =
             buildMap<String, TomlElement>(source.size) {
+                val deferredTables = ArrayList<Pair<String, TomlElement>>()
                 for ((key, value) in source.entries) {
-                    value.toTomlElementOrNull()?.let { put(key, it) }
+                    val element = value.toTomlElementOrNull() ?: continue
+                    if (element.isTableHeaderEntry()) {
+                        deferredTables += key to element
+                    } else {
+                        put(key, element)
+                    }
+                }
+                for ((key, element) in deferredTables) {
+                    put(key, element)
                 }
             }
         return TomlTable(content)
     }
+
+    private fun TomlElement.isTableHeaderEntry(): Boolean =
+        when (this) {
+            is TomlTable -> true
+            is TomlArray -> isNotEmpty() && all { it is TomlTable }
+            else -> false
+        }
 
     private fun JsonElement.toTomlElementOrNull(): TomlElement? =
         when (this) {

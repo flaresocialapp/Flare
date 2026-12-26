@@ -722,6 +722,197 @@ class LegacyProtoMigrationsTest {
             assertTrue(fileStorage.exists(fileStorage.dataStoreFile("settings.toml")))
         }
 
+    @Test
+    fun undeletedStatePbDoesNotResurrectClearedOAuthPendingOnRestartAndRetriesCleanup() =
+        runTest {
+            val oauthPending =
+                PlatformOAuthPendingData(
+                    entries =
+                        listOf(
+                            PlatformOAuthPendingData.Entry(
+                                platformId = "Mastodon",
+                                host = "mastodon.social",
+                                flowId = "OAuth",
+                                createdAtEpochMillis = 123456L,
+                                attributes = listOf(PlatformOAuthPendingData.Attribute("client_id", "abc")),
+                            ),
+                        ),
+                )
+            seedPb("platform_oauth_pending_v2.pb", ProtoBuf.encodeToByteArray(oauthPending))
+
+            var failDelete = true
+            val lockedDeleteFs =
+                object : ForwardingFileSystem(fileStorage.fileSystem) {
+                    override fun delete(
+                        path: Path,
+                        mustExist: Boolean,
+                    ) {
+                        if (failDelete && path.name == "platform_oauth_pending_v2.pb") {
+                            throw IOException("cannot delete locked file")
+                        }
+                        super.delete(path, mustExist)
+                    }
+                }
+            val lockedStorage = OkioFileStorage(lockedDeleteFs, root)
+            val lockedBridge = createLegacyDataStoreBridge(lockedStorage)
+
+            val scope1 = CoroutineScope(PlatformDispatchers.IO + SupervisorJob())
+            try {
+                val store1 =
+                    DataStoreFactory.create(
+                        storage = createDataStoreStorage("state.toml", TomlDocumentSerializer(), lockedStorage),
+                        migrations = listOf(StateLegacyMigration(lockedBridge)),
+                        scope = scope1,
+                    )
+                val oauthStore1 = SectionDataStore(store1, oauthPendingCodec)
+                assertEquals(oauthPending, oauthStore1.data.first())
+                assertTrue(fileStorage.exists(fileStorage.dataStoreFile("platform_oauth_pending_v2.pb")))
+
+                // Complete OAuth flow and clear pending entries so sparse encoding removes [oauth_pending].
+                oauthStore1.updateData { PlatformOAuthPendingData() }
+                assertEquals(PlatformOAuthPendingData(), oauthStore1.data.first())
+                assertFalse("oauth_pending" in store1.data.first().root)
+            } finally {
+                scope1.coroutineContext.job.cancelAndJoin()
+            }
+
+            // Restart while deletion is still failing: cleared state must stay empty.
+            val scope2 = CoroutineScope(PlatformDispatchers.IO + SupervisorJob())
+            try {
+                val store2 =
+                    DataStoreFactory.create(
+                        storage = createDataStoreStorage("state.toml", TomlDocumentSerializer(), lockedStorage),
+                        migrations = listOf(StateLegacyMigration(lockedBridge)),
+                        scope = scope2,
+                    )
+                assertEquals(PlatformOAuthPendingData(), SectionDataStore(store2, oauthPendingCodec).data.first())
+                assertTrue(fileStorage.exists(fileStorage.dataStoreFile("platform_oauth_pending_v2.pb")))
+            } finally {
+                scope2.coroutineContext.job.cancelAndJoin()
+            }
+
+            // Restart after lock clears: cleared state stays empty and cleanup deletes the stale .pb file.
+            failDelete = false
+            val scope3 = CoroutineScope(PlatformDispatchers.IO + SupervisorJob())
+            try {
+                val store3 =
+                    DataStoreFactory.create(
+                        storage = createDataStoreStorage("state.toml", TomlDocumentSerializer(), lockedStorage),
+                        migrations = listOf(StateLegacyMigration(lockedBridge)),
+                        scope = scope3,
+                    )
+                assertEquals(PlatformOAuthPendingData(), SectionDataStore(store3, oauthPendingCodec).data.first())
+                assertFalse(fileStorage.exists(fileStorage.dataStoreFile("platform_oauth_pending_v2.pb")))
+            } finally {
+                scope3.coroutineContext.job.cancelAndJoin()
+            }
+        }
+
+    @Test
+    fun undeletedSettingsPbFilesIncludingV1FallbackDoNotResurrectClearedSectionsOnRestart() =
+        runTest {
+            val v2Appearance =
+                AppearancePatch.EMPTY
+                    .set(AppearanceKeys.Theme, Theme.DARK)
+                    .toBag()
+            val v1Appearance = AppearanceSettings(theme = Theme.LIGHT)
+            val proxySettings = ProxySettings(global = ProxyPolicy(mode = ProxyMode.DIRECT))
+
+            seedPb("appearance_bag.pb", ProtoBuf.encodeToByteArray(v2Appearance))
+            seedPb("appearance_settings.pb", ProtoBuf.encodeToByteArray(v1Appearance))
+            seedPb("proxy_settings.pb", ProtoBuf.encodeToByteArray(proxySettings))
+
+            var failDelete = true
+            val blockedNames = setOf("appearance_settings.pb", "proxy_settings.pb")
+            val lockedDeleteFs =
+                object : ForwardingFileSystem(fileStorage.fileSystem) {
+                    override fun delete(
+                        path: Path,
+                        mustExist: Boolean,
+                    ) {
+                        if (failDelete && path.name in blockedNames) {
+                            throw IOException("cannot delete ${path.name}")
+                        }
+                        super.delete(path, mustExist)
+                    }
+                }
+            val lockedStorage = OkioFileStorage(lockedDeleteFs, root)
+            val lockedBridge = createLegacyDataStoreBridge(lockedStorage)
+
+            val scope1 = CoroutineScope(PlatformDispatchers.IO + SupervisorJob())
+            try {
+                val store1 =
+                    DataStoreFactory.create(
+                        storage = createDataStoreStorage("settings.toml", TomlDocumentSerializer(), lockedStorage),
+                        migrations = listOf(SettingsLegacyMigration(lockedBridge)),
+                        scope = scope1,
+                    )
+                val appearanceStore1 = SectionDataStore(store1, AppearanceSectionCodec)
+                val proxyStore1 = SectionDataStore(store1, ProxySettingsSectionCodec)
+
+                assertEquals(Theme.DARK, appearanceStore1.data.first().toPatch()[AppearanceKeys.Theme])
+                assertEquals(proxySettings, proxyStore1.data.first())
+                assertFalse(fileStorage.exists(fileStorage.dataStoreFile("appearance_bag.pb")))
+                assertTrue(fileStorage.exists(fileStorage.dataStoreFile("appearance_settings.pb")))
+                assertTrue(fileStorage.exists(fileStorage.dataStoreFile("proxy_settings.pb")))
+
+                // Clear both sections back to defaults so sparse encoding removes [appearance] and [proxy].
+                appearanceStore1.updateData { AppearancePatch.EMPTY.toBag() }
+                proxyStore1.updateData { ProxySettings() }
+                assertFalse("appearance" in store1.data.first().root)
+                assertFalse("proxy" in store1.data.first().root)
+            } finally {
+                scope1.coroutineContext.job.cancelAndJoin()
+            }
+
+            // Restart while v1 appearance and proxy .pb files still cannot be deleted: neither may resurrect.
+            val scope2 = CoroutineScope(PlatformDispatchers.IO + SupervisorJob())
+            try {
+                val store2 =
+                    DataStoreFactory.create(
+                        storage = createDataStoreStorage("settings.toml", TomlDocumentSerializer(), lockedStorage),
+                        migrations = listOf(SettingsLegacyMigration(lockedBridge)),
+                        scope = scope2,
+                    )
+                assertEquals(
+                    AppearancePatch.EMPTY,
+                    SectionDataStore(store2, AppearanceSectionCodec)
+                        .data
+                        .first()
+                        .toPatch(),
+                )
+                assertEquals(ProxySettings(), SectionDataStore(store2, ProxySettingsSectionCodec).data.first())
+                assertTrue(fileStorage.exists(fileStorage.dataStoreFile("appearance_settings.pb")))
+                assertTrue(fileStorage.exists(fileStorage.dataStoreFile("proxy_settings.pb")))
+            } finally {
+                scope2.coroutineContext.job.cancelAndJoin()
+            }
+
+            // Once deletion succeeds on a subsequent launch, cleanup removes the remaining stale .pb files.
+            failDelete = false
+            val scope3 = CoroutineScope(PlatformDispatchers.IO + SupervisorJob())
+            try {
+                val store3 =
+                    DataStoreFactory.create(
+                        storage = createDataStoreStorage("settings.toml", TomlDocumentSerializer(), lockedStorage),
+                        migrations = listOf(SettingsLegacyMigration(lockedBridge)),
+                        scope = scope3,
+                    )
+                assertEquals(
+                    AppearancePatch.EMPTY,
+                    SectionDataStore(store3, AppearanceSectionCodec)
+                        .data
+                        .first()
+                        .toPatch(),
+                )
+                assertEquals(ProxySettings(), SectionDataStore(store3, ProxySettingsSectionCodec).data.first())
+                assertFalse(fileStorage.exists(fileStorage.dataStoreFile("appearance_settings.pb")))
+                assertFalse(fileStorage.exists(fileStorage.dataStoreFile("proxy_settings.pb")))
+            } finally {
+                scope3.coroutineContext.job.cancelAndJoin()
+            }
+        }
+
     @Serializable
     private data class LegacyFlareConfig(
         val serverUrl: String = "https://api.flareapp.moe",

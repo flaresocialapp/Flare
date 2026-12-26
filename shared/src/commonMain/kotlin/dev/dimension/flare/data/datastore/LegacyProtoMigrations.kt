@@ -17,6 +17,7 @@ import dev.dimension.flare.data.model.tab.toTabSettingsV2
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.decodeFromByteArray
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -25,6 +26,7 @@ import kotlinx.serialization.protobuf.ProtoBuf
 
 private const val SCHEMA_VERSION_KEY = "schema_version"
 private const val DEFAULT_SCHEMA_VERSION = 1L
+private const val MIGRATED_LEGACY_FILES_KEY = "migrated_legacy_files"
 
 internal class SettingsLegacyMigration(
     private val bridge: LegacyDataStoreBridge,
@@ -33,34 +35,33 @@ internal class SettingsLegacyMigration(
 
     override suspend fun migrate(currentData: TomlDocument): TomlDocument {
         val merged = currentData.root.toMutableMap()
+        val migratedFiles = merged.readMigratedLegacyFiles()
 
-        merged.migrateSection(bridge, APP_SETTINGS_FILE, AppSettingsSectionCodec)
+        merged.migrateSection(bridge, APP_SETTINGS_FILE, AppSettingsSectionCodec, migratedFiles)
 
-        if (!merged.hasPopulatedSection(AppearanceSectionCodec.sectionKey)) {
-            val appearanceBag =
-                decodeLegacy<AppearanceBag>(bridge, APPEARANCE_BAG_FILE)
-                    ?.takeIf { it.entries.isNotEmpty() }
-                    ?: decodeLegacy<AppearanceSettings>(bridge, APPEARANCE_SETTINGS_V1_FILE)
-                        ?.toPatch()
-                        ?.toBag()
-            appearanceBag?.takeIf { it.entries.isNotEmpty() }?.let { bag ->
-                merged.putEncoded(AppearanceSectionCodec, bag)
-            }
-        }
+        merged.migratePairedSection<AppearanceBag, AppearanceSettings>(
+            bridge = bridge,
+            v2FileName = APPEARANCE_BAG_FILE,
+            v1FileName = APPEARANCE_SETTINGS_V1_FILE,
+            codec = AppearanceSectionCodec,
+            migratedFiles = migratedFiles,
+            isPopulated = { it.entries.isNotEmpty() },
+            convertV1 = { it.toPatch().toBag() },
+        )
 
-        if (!merged.hasPopulatedSection(TabSettingsSectionCodec.sectionKey)) {
-            val tabSettings =
-                decodeLegacy<TabSettingsV2>(bridge, TAB_SETTINGS_V2_FILE)
-                    ?.takeIf { it.homeSlots.isNotEmpty() }
-                    ?: decodeLegacy<TabSettings>(bridge, TAB_SETTINGS_V1_FILE)
-                        ?.toTabSettingsV2()
-            tabSettings?.takeIf { it.homeSlots.isNotEmpty() }?.let { tabs ->
-                merged.putEncoded(TabSettingsSectionCodec, tabs)
-            }
-        }
+        merged.migratePairedSection<TabSettingsV2, TabSettings>(
+            bridge = bridge,
+            v2FileName = TAB_SETTINGS_V2_FILE,
+            v1FileName = TAB_SETTINGS_V1_FILE,
+            codec = TabSettingsSectionCodec,
+            migratedFiles = migratedFiles,
+            isPopulated = { it.homeSlots.isNotEmpty() },
+            convertV1 = { it.toTabSettingsV2() },
+        )
 
-        merged.migrateSection(bridge, PROXY_SETTINGS_FILE, ProxySettingsSectionCodec)
+        merged.migrateSection(bridge, PROXY_SETTINGS_FILE, ProxySettingsSectionCodec, migratedFiles)
 
+        merged.writeMigratedLegacyFiles(migratedFiles)
         merged.ensureSchemaVersion()
         return TomlDocument(JsonObject(merged))
     }
@@ -98,13 +99,15 @@ internal class StateLegacyMigration(
 
     override suspend fun migrate(currentData: TomlDocument): TomlDocument {
         val merged = currentData.root.toMutableMap()
+        val migratedFiles = merged.readMigratedLegacyFiles()
 
-        merged.migrateSection(bridge, HOME_TIMELINE_PREFERENCES_FILE, StateSectionCodecs.homeTimeline)
-        merged.migrateSection(bridge, NOTIFICATION_PREFERENCES_FILE, StateSectionCodecs.notification)
-        merged.migrateSection(bridge, DISCOVER_PREFERENCES_FILE, StateSectionCodecs.discover)
-        merged.migrateSection(bridge, COMPOSE_CONFIG_FILE, StateSectionCodecs.compose)
-        merged.migrateSection(bridge, PLATFORM_OAUTH_PENDING_V2_FILE, StateSectionCodecs.oauthPending)
+        merged.migrateSection(bridge, HOME_TIMELINE_PREFERENCES_FILE, StateSectionCodecs.homeTimeline, migratedFiles)
+        merged.migrateSection(bridge, NOTIFICATION_PREFERENCES_FILE, StateSectionCodecs.notification, migratedFiles)
+        merged.migrateSection(bridge, DISCOVER_PREFERENCES_FILE, StateSectionCodecs.discover, migratedFiles)
+        merged.migrateSection(bridge, COMPOSE_CONFIG_FILE, StateSectionCodecs.compose, migratedFiles)
+        merged.migrateSection(bridge, PLATFORM_OAUTH_PENDING_V2_FILE, StateSectionCodecs.oauthPending, migratedFiles)
 
+        merged.writeMigratedLegacyFiles(migratedFiles)
         merged.ensureSchemaVersion()
         return TomlDocument(JsonObject(merged))
     }
@@ -146,6 +149,19 @@ private suspend fun cleanupLegacyFiles(
     }
 }
 
+private fun Map<String, JsonElement>.readMigratedLegacyFiles(): MutableSet<String> =
+    (this[MIGRATED_LEGACY_FILES_KEY] as? JsonArray)
+        ?.mapNotNull { element ->
+            (element as? JsonPrimitive)?.takeIf { it.isString }?.content
+        }?.toMutableSet()
+        ?: mutableSetOf()
+
+private fun MutableMap<String, JsonElement>.writeMigratedLegacyFiles(migratedFiles: Set<String>) {
+    if (migratedFiles.isNotEmpty()) {
+        this[MIGRATED_LEGACY_FILES_KEY] = JsonArray(migratedFiles.sorted().map(::JsonPrimitive))
+    }
+}
+
 private fun Map<String, JsonElement>.hasPopulatedSection(key: String): Boolean {
     val obj = this[key] as? JsonObject ?: return false
     return obj.isNotEmpty()
@@ -165,12 +181,42 @@ private suspend inline fun <reified T> MutableMap<String, JsonElement>.migrateSe
     bridge: LegacyDataStoreBridge,
     fileName: String,
     codec: SectionCodec<T>,
+    migratedFiles: MutableSet<String>,
 ) {
+    if (fileName in migratedFiles || !bridge.exists(fileName)) return
     if (!hasPopulatedSection(codec.sectionKey)) {
         decodeLegacy<T>(bridge, fileName)?.let { value ->
             putEncoded(codec, value)
         }
     }
+    migratedFiles += fileName
+}
+
+private suspend inline fun <reified V2, reified V1> MutableMap<String, JsonElement>.migratePairedSection(
+    bridge: LegacyDataStoreBridge,
+    v2FileName: String,
+    v1FileName: String,
+    codec: SectionCodec<V2>,
+    migratedFiles: MutableSet<String>,
+    isPopulated: (V2) -> Boolean,
+    convertV1: (V1) -> V2,
+) {
+    val v2Exists = v2FileName !in migratedFiles && bridge.exists(v2FileName)
+    val v1Exists = v1FileName !in migratedFiles && bridge.exists(v1FileName)
+    if (!v2Exists && !v1Exists) return
+
+    val alreadyMigrated = v2FileName in migratedFiles || v1FileName in migratedFiles
+    if (!alreadyMigrated && !hasPopulatedSection(codec.sectionKey)) {
+        val migratedValue =
+            (if (v2Exists) decodeLegacy<V2>(bridge, v2FileName)?.takeIf(isPopulated) else null)
+                ?: (if (v1Exists) decodeLegacy<V1>(bridge, v1FileName)?.let(convertV1) else null)
+        migratedValue?.takeIf(isPopulated)?.let { value ->
+            putEncoded(codec, value)
+        }
+    }
+
+    if (v2Exists) migratedFiles += v2FileName
+    if (v1Exists) migratedFiles += v1FileName
 }
 
 private fun MutableMap<String, JsonElement>.ensureSchemaVersion() {
