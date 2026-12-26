@@ -197,12 +197,14 @@ internal class AgentOpenAIClient(
         val body =
             buildJsonObject {
                 params.additionalProperties.orEmpty().forEach { (key, value) ->
-                    if (key !in CHAT_RESERVED_FIELDS) put(key, value)
+                    if (key !in CHAT_RESERVED_FIELDS && (params.maxTokens == null || key != "max_tokens")) {
+                        put(key, value)
+                    }
                 }
                 put("model", model.id)
                 put("messages", buildChatMessages(prompt.messages))
                 params.temperature?.let { put("temperature", it) }
-                params.maxTokens?.let { put("max_tokens", it) }
+                params.maxTokens?.let { put("max_completion_tokens", it) }
                 params.numberOfChoices?.let { put("n", it) }
                 params.user?.let { put("user", it) }
                 if (tools.isNotEmpty()) {

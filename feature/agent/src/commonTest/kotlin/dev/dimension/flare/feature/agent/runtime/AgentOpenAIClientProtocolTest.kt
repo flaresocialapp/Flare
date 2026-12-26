@@ -113,6 +113,7 @@ class AgentOpenAIClientProtocolTest {
                                     put("seed", 42)
                                     put("model", "ignored-override")
                                     put("stream", true)
+                                    put("max_tokens", 999)
                                 },
                         ),
                 ) {
@@ -156,7 +157,8 @@ class AgentOpenAIClientProtocolTest {
                     assertEquals("medium", capturedBody["reasoning_effort"]?.jsonPrimitive?.content)
                     assertEquals(42, capturedBody["seed"]?.jsonPrimitive?.int)
                     assertEquals(0.3, capturedBody["temperature"]?.jsonPrimitive?.content?.toDouble())
-                    assertEquals(256, capturedBody["max_tokens"]?.jsonPrimitive?.int)
+                    assertEquals(256, capturedBody["max_completion_tokens"]?.jsonPrimitive?.int)
+                    assertFalse("max_tokens" in capturedBody)
                     assertFalse("stream" in capturedBody)
                     assertEquals(
                         "lookup",
