@@ -27,7 +27,16 @@ internal class NotSupportRemoteLoader<T : Any> : RemoteLoader<T> {
 }
 
 @HiddenFromObjC
-public fun RemoteLoader<UiTimelineV2>.toTimelinePagingSource(): PagingSource<String, UiTimelineV2> {
+public fun RemoteLoader<UiTimelineV2>.toTimelinePagingSource(): PagingSource<String, UiTimelineV2> =
+    toTimelinePagingSource(
+        ingestPipeline = TimelineIngestPipeline.Default,
+        collapseReplyChains = false,
+    )
+
+internal fun RemoteLoader<UiTimelineV2>.toTimelinePagingSource(
+    ingestPipeline: TimelineIngestPipeline,
+    collapseReplyChains: Boolean = false,
+): PagingSource<String, UiTimelineV2> {
     // ponytail: pagingConfig retains all pages; use page-scoped identities if page dropping is enabled.
     val seenKeys = mutableSetOf<String>()
     val mutex = Mutex()
@@ -37,11 +46,20 @@ public fun RemoteLoader<UiTimelineV2>.toTimelinePagingSource(): PagingSource<Str
             request: PagingRequest,
         ): PagingResult<UiTimelineV2> {
             val result = this@toTimelinePagingSource.load(pageSize, request)
+            val processed =
+                ingestPipeline.process(
+                    result.data,
+                    TimelineIngestContext(
+                        pagingKey = null,
+                        request = request,
+                        collapseReplyChains = collapseReplyChains,
+                    ),
+                )
             return mutex.withLock {
                 if (request == PagingRequest.Refresh) seenKeys.clear()
                 result.copy(
                     data =
-                        result.data.mapNotNull { item ->
+                        processed.mapNotNull { item ->
                             val key = item.stableItemKey
                             if (seenKeys.add(key)) item.withItemKey(key) else null
                         },

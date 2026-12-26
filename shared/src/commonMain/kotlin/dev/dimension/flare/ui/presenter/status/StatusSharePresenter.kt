@@ -268,8 +268,6 @@ internal class StatusShareSession(
             suspend fun loadPage() {
                 val request = if (!started) PagingRequest.Refresh else PagingRequest.Append(requireNotNull(nextKey))
                 val result = source.load(pageSize = 20, request = request)
-                result.continuationFailure?.let { throw it }
-                result.sourceFailures.firstOrNull()?.let { throw it }
                 loadedReplies = (loadedReplies + result.data).distinctBy { it.statusKey }.toImmutableList()
                 registerChildren(result.data)
                 nextKey = result.nextKey
@@ -307,8 +305,6 @@ internal class StatusShareSession(
         try {
             val request = if (page.started) PagingRequest.Append(requireNotNull(page.nextKey)) else PagingRequest.Refresh
             val result = page.loader.load(20, request)
-            result.continuationFailure?.let { throw it }
-            result.sourceFailures.firstOrNull()?.let { throw it }
             val parent = replies.first { it.statusKey == key }.contentPostOrNull()
             val newItems =
                 result.data.filter { it.statusKey != rootKey && it.statusKey != key }.map { item ->
