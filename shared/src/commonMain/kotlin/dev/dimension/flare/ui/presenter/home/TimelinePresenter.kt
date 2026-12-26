@@ -101,6 +101,8 @@ import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.koin.core.error.InstanceCreationException
+import org.koin.core.error.NoDefinitionFoundException
 import kotlin.concurrent.atomics.AtomicReference
 
 public class TimelinePresenterOptions(
@@ -123,14 +125,16 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
     private val appDatabase: AppDatabase by koinInject()
     private val refreshSessions: HomeTimelineRefreshSessions by koinInject()
     private val sharedHomeCacheResolver: SharedHomeCacheResolver by lazy {
-        runCatching { koinGet<SharedHomeCacheResolver>() }.getOrElse {
-            SharedHomeCacheResolver(
-                settingsRepository = settingsRepository,
-                appDatabase = appDatabase,
-                platformRegistry = platformRegistry,
-                timelineResolver = settingsRepository.timelineResolver,
-                refreshSessions = refreshSessions,
-            )
+        try {
+            koinGet<SharedHomeCacheResolver>()
+        } catch (_: NoDefinitionFoundException) {
+            createFallbackSharedHomeCacheResolver()
+        } catch (error: InstanceCreationException) {
+            if (generateSequence(error.cause) { it.cause }.any { it is NoDefinitionFoundException }) {
+                createFallbackSharedHomeCacheResolver()
+            } else {
+                throw error
+            }
         }
     }
     private val mxgaRepository: MxgaRepository by koinInject()
@@ -433,6 +437,15 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
                 source.load()?.invalidate()
             }
         }
+
+    private fun createFallbackSharedHomeCacheResolver(): SharedHomeCacheResolver =
+        SharedHomeCacheResolver(
+            settingsRepository = settingsRepository,
+            appDatabase = appDatabase,
+            platformRegistry = platformRegistry,
+            timelineResolver = settingsRepository.timelineResolver,
+            refreshSessions = refreshSessions,
+        )
 
     private fun loadGap(
         gap: UiTimelineV2.Gap,
