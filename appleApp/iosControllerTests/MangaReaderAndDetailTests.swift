@@ -2658,7 +2658,7 @@ final class MangaReaderAndDetailTests: XCTestCase {
             previousKeyWindow?.makeKey()
         }
 
-        func findNavReadCTABarButtonItem(in rootVC: UIViewController) -> UIBarButtonItem? {
+        func findRightBarButtonItems(in rootVC: UIViewController) -> [UIBarButtonItem]? {
             func findNavController(_ vc: UIViewController) -> UINavigationController? {
                 if let nav = vc as? UINavigationController { return nav }
                 for child in vc.children {
@@ -2666,8 +2666,33 @@ final class MangaReaderAndDetailTests: XCTestCase {
                 }
                 return nil
             }
-            guard let navController = findNavController(rootVC),
-                  let items = navController.topViewController?.navigationItem.rightBarButtonItems else {
+            guard let navItem = findNavController(rootVC)?.topViewController?.navigationItem else {
+                return nil
+            }
+            let grouped = navItem.trailingItemGroups.flatMap(\.barButtonItems)
+            if !grouped.isEmpty {
+                return grouped
+            }
+            return navItem.rightBarButtonItems
+        }
+
+        let shareA11yLabel = FlareAppleUILocalization.string("fx_share", fallback: "Share")
+        func findStandaloneShareBarButtonItem(in rootVC: UIViewController) -> UIBarButtonItem? {
+            guard let items = findRightBarButtonItems(in: rootVC) else { return nil }
+            return items.first { item in
+                if item.accessibilityLabel == shareA11yLabel || item.title == shareA11yLabel {
+                    return true
+                }
+                if let customView = item.customView {
+                    return customView.accessibilityLabel == shareA11yLabel ||
+                        descendants(customView).contains { $0.accessibilityLabel == shareA11yLabel }
+                }
+                return false
+            }
+        }
+
+        func findNavReadCTABarButtonItem(in rootVC: UIViewController) -> UIBarButtonItem? {
+            guard let items = findRightBarButtonItems(in: rootVC) else {
                 return nil
             }
             return items.first { item in
@@ -2727,13 +2752,44 @@ final class MangaReaderAndDetailTests: XCTestCase {
             navHeroVisible == false && navReadCTAVisible == true
         }
         XCTAssertEqual(navReadCTAVisible, true)
-        if let item = findNavReadCTABarButtonItem(in: navHost),
-           let target = item.target,
-           let action = item.action {
-            _ = target.perform(action, with: item)
+        let scrolledRightItems = try XCTUnwrap(findRightBarButtonItems(in: navHost))
+        XCTAssertEqual(
+            scrolledRightItems.count,
+            2,
+            "Scrolled compact nav bar must mount two trailing items (Read CTA + More menu), got \(scrolledRightItems.count)"
+        )
+        XCTAssertNil(
+            findStandaloneShareBarButtonItem(in: navHost),
+            "Standalone Share button must relocate into More menu when scrolled Read CTA is active"
+        )
+        let readBarItem = try XCTUnwrap(
+            findNavReadCTABarButtonItem(in: navHost),
+            "Scrolled compact nav bar must expose manga_nav_read_cta bar button item; items=\(scrolledRightItems.map { ($0.title, $0.accessibilityIdentifier, $0.customView.map { String(describing: type(of: $0)) }) })"
+        )
+        if let target = readBarItem.target, let action = readBarItem.action {
+            _ = target.perform(action, with: readBarItem)
             try await eventually(window: window) {
                 navigatedRoutes.contains(.mangaReader(accountType, mangaKey, "ch-2", 5))
             }
+        } else if let customButton = readBarItem.customView.flatMap({
+            self.descendants($0).compactMap { $0 as? UIControl }.first
+        }) {
+            customButton.sendActions(for: .touchUpInside)
+            try await eventually(window: window) {
+                navigatedRoutes.contains(.mangaReader(accountType, mangaKey, "ch-2", 5))
+            }
+        } else {
+            XCTFail("Expected scrolled manga_nav_read_cta item to expose either UIBarButtonItem target/action or UIControl")
+        }
+
+        // Verify MangaDetailContentView mounts expanded inline tags directly in its compact List (no tap required)
+        let compactDetailPDF = try renderPDFText(
+            IOSMangaEditorialSynopsisAndTagsView(detail: detail),
+            width: 390,
+            height: 400
+        )
+        for tag in ["Genre", "Fantasy", "Adventure", "Mood", "Lyrical"] {
+            XCTAssertTrue(compactDetailPDF.contains(tag), "Missing expanded tag '\(tag)': \(compactDetailPDF)")
         }
 
         // 2. Compact NavigationStack with primaryReadTarget == nil must NOT activate scrolled Read CTA
@@ -2838,6 +2894,147 @@ final class MangaReaderAndDetailTests: XCTestCase {
             "Narrow regular right pane (~499pt < 522pt) must stack chapters vertically in List (\(listCh1) vs \(listCh2))"
         )
         XCTAssertEqual(listCh1.minX, listCh2.minX, accuracy: 4.0)
+    }
+
+    func testFinalReviewFixesDanglingInvalidDateNarrowPillAndA11yHeader() async throws {
+        // 1. Out-of-range UiDateTime (displayDate == nil) must NOT emit a dangling middot in hero or chapter rows
+        let invalidDate = KotlinInstant.companion.fromEpochMilliseconds(
+            epochMilliseconds: -100_000_000_000_000
+        ).toUi()
+        XCTAssertNil(invalidDate.displayDate, "Fixture UiDateTime must have displayDate == nil")
+
+        let mangaKey = MicroBlogKey(id: "manga-invalid-date", host: "manga.example")
+        let accountType = AccountType.GuestPlugin(platformId: "manga-plat", host: "manga.example")
+        let invalidDateDetail = UiMangaDetail(
+            pluginId: "dev.example.manga",
+            platformId: "manga-plat",
+            mangaKey: mangaKey,
+            accountType: accountType,
+            title: "Out of Range Date",
+            altTitles: [],
+            cover: nil,
+            author: nil,
+            authors: [],
+            artists: [],
+            status: .ongoing,
+            content: nil,
+            url: nil,
+            updatedAt: invalidDate,
+            readingDirection: .rtl,
+            tagGroups: [],
+            chapterGroups: [],
+            isBookmarked: false,
+            bookmarkAction: ClickEventNoop.shared,
+            actions: [],
+            sourceLanguages: ["en"]
+        )
+        let heroText = try renderPDFText(
+            IOSMangaHeroHeaderView(
+                detail: invalidDateDetail,
+                primaryReadTarget: nil,
+                readChapterCount: 0,
+                totalChapterCount: 1,
+                onOpenCover: { _ in },
+                onOpenProfile: { _, _ in },
+                onOpenReader: { _, _ in }
+            ),
+            width: 390,
+            height: 220
+        )
+        XCTAssertFalse(
+            heroText.contains("·"),
+            "Hero must not emit a dangling middot when updatedAt.displayDate == nil: \(heroText)"
+        )
+
+        let invalidDateChapter = UiMangaChapterItem(
+            chapter: UiMangaChapter(
+                id: "ch-invalid-date",
+                title: "Chapter 1",
+                subtitle: "Vol. 1",
+                uploadedAt: invalidDate,
+                locked: false,
+                url: nil
+            ),
+            isRead: false,
+            isCurrent: false,
+            lastPageIndex: 0,
+            pageCount: 0
+        )
+        let chapterText = try renderPDFText(
+            IOSMangaChapterRowView(item: invalidDateChapter, index: 0, totalCount: 1, onClick: {}),
+            width: 390,
+            height: 120
+        )
+        XCTAssertFalse(
+            chapterText.contains("·"),
+            "Chapter row must not emit a dangling middot when uploadedAt.displayDate == nil: \(chapterText)"
+        )
+
+        // 2. StatusActionCenteredPillLayout at narrow width (248pt with 4 counted actions & 60pt extreme narrow):
+        //    preserves minimum icon slot width (28pt) and never overflows bounds.maxX
+        let fourActions: [ActionMenu] = [
+            ActionMenu.Item(updateKey: "a1", icon: .like, text: nil, count: UiNumber(value: 1200), color: .contentColor, clickEvent: ClickEventNoop.shared, actionFamily: .like, enabled: true),
+            ActionMenu.Item(updateKey: "a2", icon: .bookmark, text: nil, count: UiNumber(value: 842), color: .contentColor, clickEvent: ClickEventNoop.shared, actionFamily: .bookmark, enabled: true),
+            ActionMenu.Item(updateKey: "a3", icon: .comment, text: nil, count: UiNumber(value: 96), color: .contentColor, clickEvent: ClickEventNoop.shared, actionFamily: .comment, enabled: true),
+            ActionMenu.Item(updateKey: "a4", icon: .share, text: nil, count: UiNumber(value: 38), color: .contentColor, clickEvent: ClickEventNoop.shared, actionFamily: .share, enabled: true),
+        ]
+        let sizes248 = StatusActionCenteredPillLayout.resolvedFrames(
+            in: CGRect(x: 0, y: 0, width: 248, height: 32),
+            naturalSizes: Array(repeating: CGSize(width: 68, height: 28), count: 4),
+            spacing: 20
+        )
+        XCTAssertEqual(sizes248.count, 4)
+        let minIconSlot = StatusActionLayoutMetrics.iconWidth + StatusActionLayoutMetrics.padding * 2
+        for frame in sizes248 {
+            XCTAssertGreaterThanOrEqual(frame.width, minIconSlot, "Icon slot must not shrink below minimum (\(frame))")
+            XCTAssertGreaterThanOrEqual(frame.minX, -0.5)
+            XCTAssertLessThanOrEqual(frame.maxX, 248.5, "Pill item must not overflow narrow container (\(frame))")
+        }
+        let sizesExtreme = StatusActionCenteredPillLayout.resolvedFrames(
+            in: CGRect(x: 0, y: 0, width: 60, height: 32),
+            naturalSizes: Array(repeating: CGSize(width: 68, height: 28), count: 4),
+            spacing: 20
+        )
+        for frame in sizesExtreme {
+            XCTAssertGreaterThanOrEqual(frame.minX, -0.5)
+            XCTAssertLessThanOrEqual(frame.maxX, 60.5, "Extreme narrow pill must not overflow bounds.maxX (\(frame))")
+        }
+        XCTAssertEqual(fourActions.count, 4)
+
+        // 3. IOSMangaChaptersHeaderView stacks vertically at accessibility3 instead of crushing single-line HStack
+        let ch = invalidDateChapter.chapter
+        let headerGroups = [
+            UiMangaChapterGroup(id: "g1", title: UiTextRaw(string: "Main Story Volume Collection"), chapters: [ch]),
+            UiMangaChapterGroup(id: "g2", title: UiTextRaw(string: "Extras"), chapters: [ch]),
+        ]
+        let standardHeaderSize = UIHostingController(
+            rootView: IOSMangaChaptersHeaderView(
+                chapterGroups: headerGroups,
+                selectedGroupId: "g1",
+                chapterSortDescending: true,
+                chapterCount: 128,
+                onSelectGroup: { _ in },
+                onToggleSort: {}
+            )
+            .environment(\.dynamicTypeSize, .large)
+        ).sizeThatFits(in: CGSize(width: 375, height: 300))
+
+        let a11yHeaderSize = UIHostingController(
+            rootView: IOSMangaChaptersHeaderView(
+                chapterGroups: headerGroups,
+                selectedGroupId: "g1",
+                chapterSortDescending: true,
+                chapterCount: 128,
+                onSelectGroup: { _ in },
+                onToggleSort: {}
+            )
+            .environment(\.dynamicTypeSize, .accessibility3)
+        ).sizeThatFits(in: CGSize(width: 375, height: 400))
+        XCTAssertGreaterThan(
+            a11yHeaderSize.height,
+            standardHeaderSize.height + 24,
+            "Accessibility Dynamic Type chapters header (\(a11yHeaderSize.height)) must stack vertically rather than squeezing into one HStack (\(standardHeaderSize.height))"
+        )
     }
 
     func testIOSReaderChapterSheetMoreMenuAndSpreadPageActions() async throws {

@@ -26,6 +26,8 @@ nonisolated enum IOSMangaChapterGridLayout {
 }
 
 struct IOSMangaChaptersHeaderView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     let chapterGroups: [UiMangaChapterGroup]
     let selectedGroupId: String?
     let chapterSortDescending: Bool
@@ -49,85 +51,18 @@ struct IOSMangaChaptersHeaderView: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(
-                    verbatim: FlareAppleUILocalization.string(
-                        "manga_detail_chapters_title",
-                        fallback: "Chapters"
-                    )
-                )
-                .flarePrimaryText()
-                .font(.headline.weight(.semibold))
-
-                Text(verbatim: "\(chapterCount)")
-                    .font(.subheadline)
-                    .flareSecondaryText()
-            }
-
-            Spacer(minLength: 8)
-
-            HStack(spacing: 8) {
-                if chapterGroups.count > 1 {
-                    Menu {
-                        ForEach(chapterGroups, id: \.id) { group in
-                            let label = groupLabel(for: group)
-                            Button {
-                                onSelectGroup(group.id)
-                            } label: {
-                                if group.id == selectedGroupId {
-                                    Label(label, systemImage: "checkmark")
-                                } else {
-                                    Text(verbatim: label)
-                                }
-                            }
-                            .accessibilityIdentifier("manga_chapter_group_\(group.id)")
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(verbatim: selectedGroupLabel)
-                                .lineLimit(1)
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.caption2.weight(.semibold))
-                        }
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Color.flareLabel)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color(.tertiarySystemFill), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("manga_chapter_group_menu")
-                } else if let singleGroupLabel {
-                    Text(verbatim: singleGroupLabel)
-                        .font(.caption.weight(.medium))
-                        .flareSecondaryText()
-                        .lineLimit(1)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color(.tertiarySystemFill), in: Capsule())
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    titleRow
+                    controlsRow
                 }
-
-                Button(action: onToggleSort) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .font(.caption2.weight(.semibold))
-                        Text(
-                            verbatim: chapterSortDescending
-                                ? FlareAppleUILocalization.string("manga_detail_sort_descending", fallback: "Descending")
-                                : FlareAppleUILocalization.string("manga_detail_sort_ascending", fallback: "Ascending")
-                        )
-                    }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Color.accentColor)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color(.tertiarySystemFill), in: Capsule())
-                    .contentShape(Capsule())
+            } else {
+                HStack(alignment: .center, spacing: 8) {
+                    titleRow
+                    Spacer(minLength: 8)
+                    controlsRow
                 }
-                .buttonStyle(.plain)
-                .sensoryFeedback(.selection, trigger: chapterSortDescending)
-                .accessibilityIdentifier("manga_chapter_sort_toggle")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -138,6 +73,89 @@ struct IOSMangaChaptersHeaderView: View {
                     value: MangaDetailPaneFrames(chaptersSection: proxy.frame(in: .global))
                 )
             }
+        }
+    }
+
+    private var titleRow: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(
+                verbatim: FlareAppleUILocalization.string(
+                    "manga_detail_chapters_title",
+                    fallback: "Chapters"
+                )
+            )
+            .flarePrimaryText()
+            .font(.headline.weight(.semibold))
+
+            Text(verbatim: "\(chapterCount)")
+                .font(.subheadline)
+                .flareSecondaryText()
+        }
+    }
+
+    private var controlsRow: some View {
+        HStack(spacing: 8) {
+            if chapterGroups.count > 1 {
+                Menu {
+                    ForEach(chapterGroups, id: \.id) { group in
+                        let label = groupLabel(for: group)
+                        Button {
+                            onSelectGroup(group.id)
+                        } label: {
+                            if group.id == selectedGroupId {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(verbatim: label)
+                            }
+                        }
+                        .accessibilityIdentifier("manga_chapter_group_\(group.id)")
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(verbatim: selectedGroupLabel)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Color.flareLabel)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color(.tertiarySystemFill), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("manga_chapter_group_menu")
+            } else if let singleGroupLabel {
+                Text(verbatim: singleGroupLabel)
+                    .font(.caption.weight(.medium))
+                    .flareSecondaryText()
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color(.tertiarySystemFill), in: Capsule())
+            }
+
+            Button(action: onToggleSort) {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.caption2.weight(.semibold))
+                    Text(
+                        verbatim: chapterSortDescending
+                            ? FlareAppleUILocalization.string("manga_detail_sort_descending", fallback: "Descending")
+                            : FlareAppleUILocalization.string("manga_detail_sort_ascending", fallback: "Ascending")
+                    )
+                    .lineLimit(1)
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color(.tertiarySystemFill), in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .sensoryFeedback(.selection, trigger: chapterSortDescending)
+            .accessibilityIdentifier("manga_chapter_sort_toggle")
         }
     }
 
@@ -333,7 +351,7 @@ private struct IOSMangaChapterItemContent: View {
             )
             segments.append(.pageProgress(progressLabel))
         }
-        if let uploadedAt = item.chapter.uploadedAt {
+        if let uploadedAt = item.chapter.uploadedAt, uploadedAt.displayDate != nil {
             segments.append(.uploadedAt(uploadedAt))
         }
         return segments
@@ -393,9 +411,11 @@ private struct IOSMangaChapterItemContent: View {
                                     .foregroundStyle(Color.accentColor)
                                     .fontWeight(.medium)
                                     .lineLimit(1)
+                                    .layoutPriority(1)
                             case .uploadedAt(let uploadedAt):
                                 DateTimeText(data: uploadedAt)
                                     .flareSecondaryText()
+                                    .lineLimit(1)
                             }
                         }
                     }

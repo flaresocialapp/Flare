@@ -621,8 +621,66 @@ private struct StatusActionRowLayout: Layout {
     }
 }
 
-private struct StatusActionCenteredPillLayout: Layout {
+struct StatusActionCenteredPillLayout: Layout {
     let spacing: CGFloat
+
+    static func resolvedFrames(
+        in bounds: CGRect,
+        naturalSizes: [CGSize],
+        spacing: CGFloat
+    ) -> [CGRect] {
+        guard !naturalSizes.isEmpty else { return [] }
+        let gapCount = CGFloat(max(naturalSizes.count - 1, 0))
+        let minIconSlot = StatusActionLayoutMetrics.iconWidth + StatusActionLayoutMetrics.padding * 2
+        let naturalWidths = naturalSizes.map(\.width)
+        let minimumWidths = naturalWidths.map { min($0, minIconSlot) }
+        let naturalSum = naturalWidths.reduce(0, +)
+        let minimumSum = minimumWidths.reduce(0, +)
+        let preferredTotal = naturalSum + gapCount * spacing
+
+        let effectiveSpacing: CGFloat
+        let widths: [CGFloat]
+
+        if preferredTotal <= bounds.width {
+            effectiveSpacing = spacing
+            widths = naturalWidths
+        } else {
+            let minGap: CGFloat = 4
+            if gapCount > 0, naturalSum + minGap * gapCount <= bounds.width {
+                effectiveSpacing = max(minGap, (bounds.width - naturalSum) / gapCount)
+                widths = naturalWidths
+            } else {
+                let candidateGap: CGFloat
+                if gapCount > 0 {
+                    candidateGap = minimumSum + minGap * gapCount <= bounds.width
+                        ? minGap
+                        : max(0, (bounds.width - minimumSum) / gapCount)
+                } else {
+                    candidateGap = 0
+                }
+                effectiveSpacing = candidateGap
+                let available = max(bounds.width - effectiveSpacing * gapCount, 0)
+                if available >= minimumSum {
+                    let flexible = max(naturalSum - minimumSum, 0)
+                    let factor = flexible > 0 ? max(0, min(1, (available - minimumSum) / flexible)) : 0
+                    widths = zip(naturalWidths, minimumWidths).map { $0.1 + ($0.0 - $0.1) * factor }
+                } else {
+                    let scale = minimumSum > 0 ? available / minimumSum : 0
+                    widths = minimumWidths.map { $0 * scale }
+                }
+            }
+        }
+
+        let placedTotal = widths.reduce(0, +) + effectiveSpacing * gapCount
+        var currentX = bounds.minX + max((bounds.width - placedTotal) / 2, 0)
+        return widths.enumerated().map { index, width in
+            let height = naturalSizes[index].height
+            let y = bounds.minY + (bounds.height - height) / 2
+            let frame = CGRect(x: currentX, y: y, width: width, height: height)
+            currentX += width + effectiveSpacing
+            return frame
+        }
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard !subviews.isEmpty else { return .zero }
@@ -639,24 +697,10 @@ private struct StatusActionCenteredPillLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard !subviews.isEmpty else { return }
         let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-        let gaps = CGFloat(max(sizes.count - 1, 0)) * spacing
-        let naturalWidths = sizes.map(\.width)
-        let naturalTotal = naturalWidths.reduce(0, +) + gaps
-        let widths: [CGFloat]
-        if naturalTotal > bounds.width, naturalTotal > gaps {
-            let available = max(bounds.width - gaps, 0)
-            let scale = available / max(naturalWidths.reduce(0, +), 1)
-            widths = naturalWidths.map { $0 * scale }
-        } else {
-            widths = naturalWidths
-        }
-        let placedTotal = widths.reduce(0, +) + gaps
-        var currentX = bounds.minX + max((bounds.width - placedTotal) / 2, 0)
+        let frames = Self.resolvedFrames(in: bounds, naturalSizes: sizes, spacing: spacing)
         for (index, subview) in subviews.enumerated() {
-            let size = CGSize(width: widths[index], height: sizes[index].height)
-            let y = bounds.minY + (bounds.height - size.height) / 2
-            subview.place(at: CGPoint(x: currentX, y: y), anchor: .topLeading, proposal: ProposedViewSize(size))
-            currentX += size.width + spacing
+            let frame = frames[index]
+            subview.place(at: frame.origin, anchor: .topLeading, proposal: ProposedViewSize(frame.size))
         }
     }
 }

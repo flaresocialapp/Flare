@@ -26,6 +26,7 @@ struct IOSMangaHeroHeaderView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.timelineAppearance.absoluteTimestamp) private var absoluteTimestamp
 
     let detail: UiMangaDetail
     let primaryReadTarget: PrimaryReadTarget?
@@ -66,7 +67,7 @@ struct IOSMangaHeroHeaderView: View {
         if let status {
             segments.append(.status(status.localizedLabel))
         }
-        if let updatedAt {
+        if let updatedAt, updatedAt.displayDate != nil {
             segments.append(.updatedAt(updatedAt))
         }
         if let progress = MangaDetailFormatting.readProgressSummary(
@@ -118,6 +119,40 @@ struct IOSMangaHeroHeaderView: View {
             readCount: readChapterCount,
             totalCount: totalChapterCount
         )
+    }
+
+    private var composedMetadataText: Text? {
+        let segments = metadataSegments
+        guard !segments.isEmpty else { return nil }
+        var combined: Text?
+        for segment in segments {
+            let piece: Text?
+            switch segment {
+            case .status(let label):
+                piece = Text(verbatim: label)
+            case .updatedAt(let updatedAt):
+                if let date = updatedAt.displayDate {
+                    if updatedAt.shouldShowFull {
+                        piece = Text(date, style: .date)
+                    } else if absoluteTimestamp {
+                        piece = Text(verbatim: updatedAt.absolute)
+                    } else {
+                        piece = Text(date, style: .relative)
+                    }
+                } else {
+                    piece = nil
+                }
+            case .readProgress(let summary):
+                piece = Text(verbatim: summary)
+            }
+            guard let piece else { continue }
+            if let existing = combined {
+                combined = Text("\(existing) · \(piece)")
+            } else {
+                combined = piece
+            }
+        }
+        return combined
     }
 
     var body: some View {
@@ -191,26 +226,12 @@ struct IOSMangaHeroHeaderView: View {
                         .lineLimit(2)
                 }
 
-                if !metadataSegments.isEmpty {
-                    HStack(spacing: 4) {
-                        ForEach(Array(metadataSegments.enumerated()), id: \.element.id) { index, segment in
-                            if index > 0 {
-                                Text(verbatim: "·")
-                            }
-                            switch segment {
-                            case .status(let label):
-                                Text(verbatim: label)
-                            case .updatedAt(let updatedAt):
-                                DateTimeText(data: updatedAt)
-                            case .readProgress(let summary):
-                                Text(verbatim: summary)
-                            }
-                        }
-                    }
-                    .font(.footnote)
-                    .flareSecondaryText()
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
+                if let composedMetadataText {
+                    composedMetadataText
+                        .font(.footnote)
+                        .flareSecondaryText()
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
                 }
             }
             .frame(maxWidth: .infinity)
