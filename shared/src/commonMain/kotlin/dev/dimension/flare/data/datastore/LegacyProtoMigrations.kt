@@ -1,18 +1,13 @@
 package dev.dimension.flare.data.datastore
 
 import androidx.datastore.core.DataMigration
-import dev.dimension.flare.data.datastore.model.AccountSelectionPreferences
-import dev.dimension.flare.data.datastore.model.ComposeConfigData
-import dev.dimension.flare.data.datastore.model.HomeTimelinePreferences
-import dev.dimension.flare.data.datastore.model.PlatformOAuthPendingData
 import dev.dimension.flare.data.datastore.toml.AppSettingsSectionCodec
 import dev.dimension.flare.data.datastore.toml.AppearanceSectionCodec
 import dev.dimension.flare.data.datastore.toml.ProxySettingsSectionCodec
 import dev.dimension.flare.data.datastore.toml.SectionCodec
-import dev.dimension.flare.data.datastore.toml.StandardSectionCodec
+import dev.dimension.flare.data.datastore.toml.StateSectionCodecs
 import dev.dimension.flare.data.datastore.toml.TabSettingsSectionCodec
 import dev.dimension.flare.data.model.AppearanceSettings
-import dev.dimension.flare.data.model.ProxySettings
 import dev.dimension.flare.data.model.TabSettings
 import dev.dimension.flare.data.model.appearance.AppearanceBag
 import dev.dimension.flare.data.model.appearance.toBag
@@ -71,14 +66,7 @@ internal class SettingsLegacyMigration(
     }
 
     override suspend fun cleanUp() {
-        for (file in WATCHED_FILES) {
-            try {
-                bridge.delete(file)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
-        }
+        cleanupLegacyFiles(bridge, WATCHED_FILES)
     }
 
     private companion object {
@@ -106,51 +94,23 @@ internal class SettingsLegacyMigration(
 internal class StateLegacyMigration(
     private val bridge: LegacyDataStoreBridge,
 ) : DataMigration<TomlDocument> {
-    private val homeTimelineCodec =
-        StandardSectionCodec("home_timeline", HomeTimelinePreferences.serializer()) {
-            HomeTimelinePreferences()
-        }
-    private val notificationCodec =
-        StandardSectionCodec("notification", AccountSelectionPreferences.serializer()) {
-            AccountSelectionPreferences()
-        }
-    private val discoverCodec =
-        StandardSectionCodec("discover", AccountSelectionPreferences.serializer()) {
-            AccountSelectionPreferences()
-        }
-    private val composeCodec =
-        StandardSectionCodec("compose", ComposeConfigData.serializer()) {
-            ComposeConfigData()
-        }
-    private val oauthPendingCodec =
-        StandardSectionCodec("oauth_pending", PlatformOAuthPendingData.serializer()) {
-            PlatformOAuthPendingData()
-        }
-
     override suspend fun shouldMigrate(currentData: TomlDocument): Boolean = WATCHED_FILES.any { bridge.exists(it) }
 
     override suspend fun migrate(currentData: TomlDocument): TomlDocument {
         val merged = currentData.root.toMutableMap()
 
-        merged.migrateSection(bridge, HOME_TIMELINE_PREFERENCES_FILE, homeTimelineCodec)
-        merged.migrateSection(bridge, NOTIFICATION_PREFERENCES_FILE, notificationCodec)
-        merged.migrateSection(bridge, DISCOVER_PREFERENCES_FILE, discoverCodec)
-        merged.migrateSection(bridge, COMPOSE_CONFIG_FILE, composeCodec)
-        merged.migrateSection(bridge, PLATFORM_OAUTH_PENDING_V2_FILE, oauthPendingCodec)
+        merged.migrateSection(bridge, HOME_TIMELINE_PREFERENCES_FILE, StateSectionCodecs.homeTimeline)
+        merged.migrateSection(bridge, NOTIFICATION_PREFERENCES_FILE, StateSectionCodecs.notification)
+        merged.migrateSection(bridge, DISCOVER_PREFERENCES_FILE, StateSectionCodecs.discover)
+        merged.migrateSection(bridge, COMPOSE_CONFIG_FILE, StateSectionCodecs.compose)
+        merged.migrateSection(bridge, PLATFORM_OAUTH_PENDING_V2_FILE, StateSectionCodecs.oauthPending)
 
         merged.ensureSchemaVersion()
         return TomlDocument(JsonObject(merged))
     }
 
     override suspend fun cleanUp() {
-        for (file in WATCHED_FILES) {
-            try {
-                bridge.delete(file)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
-        }
+        cleanupLegacyFiles(bridge, WATCHED_FILES)
     }
 
     private companion object {
@@ -169,6 +129,20 @@ internal class StateLegacyMigration(
                 COMPOSE_CONFIG_FILE,
                 PLATFORM_OAUTH_PENDING_V2_FILE,
             )
+    }
+}
+
+private suspend fun cleanupLegacyFiles(
+    bridge: LegacyDataStoreBridge,
+    files: List<String>,
+) {
+    for (file in files) {
+        try {
+            bridge.delete(file)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
     }
 }
 

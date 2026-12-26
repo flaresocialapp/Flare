@@ -15,7 +15,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import okio.BufferedSink
 import okio.BufferedSource
-import okio.IOException
 
 internal data class TomlDocument(
     val root: JsonObject = JsonObject(emptyMap()),
@@ -28,12 +27,13 @@ internal class TomlDocumentSerializer(
 
     override suspend fun readFrom(source: BufferedSource): TomlDocument =
         withContext(PlatformDispatchers.IO) {
-            val text = source.readUtf8()
+            val bytes = source.readByteArray()
             try {
+                val text = bytes.decodeToString(throwOnInvalidSequence = true)
                 TomlDocument(codec.parse(text))
+            } catch (e: CharacterCodingException) {
+                throw CorruptionException("Cannot decode UTF-8 TOML settings.", e)
             } catch (e: TomlParseException) {
-                throw CorruptionException("Cannot read TOML settings.", e)
-            } catch (e: IOException) {
                 throw CorruptionException("Cannot read TOML settings.", e)
             }
         }

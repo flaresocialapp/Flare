@@ -2,7 +2,11 @@ package dev.dimension.flare.data.datastore.toml
 
 import dev.dimension.flare.common.JSON
 import dev.dimension.flare.common.JSON_WITH_ENCODE_DEFAULT
+import dev.dimension.flare.data.datastore.model.AccountSelectionPreferences
 import dev.dimension.flare.data.datastore.model.AppSettings
+import dev.dimension.flare.data.datastore.model.ComposeConfigData
+import dev.dimension.flare.data.datastore.model.HomeTimelinePreferences
+import dev.dimension.flare.data.datastore.model.PlatformOAuthPendingData
 import dev.dimension.flare.data.model.ProxyMode
 import dev.dimension.flare.data.model.ProxyPolicy
 import dev.dimension.flare.data.model.ProxySettings
@@ -46,6 +50,33 @@ internal class StandardSectionCodec<T>(
         val encoded = TolerantJsonCodec.encodeSparse(serializer, value)
         return TolerantJsonCodec.mergePreservingUnknownKeys(existing, encoded, serializer.descriptor)
     }
+}
+
+internal object StateSectionCodecs {
+    val homeTimeline: SectionCodec<HomeTimelinePreferences> =
+        StandardSectionCodec("home_timeline", HomeTimelinePreferences.serializer()) {
+            HomeTimelinePreferences()
+        }
+
+    val notification: SectionCodec<AccountSelectionPreferences> =
+        StandardSectionCodec("notification", AccountSelectionPreferences.serializer()) {
+            AccountSelectionPreferences()
+        }
+
+    val discover: SectionCodec<AccountSelectionPreferences> =
+        StandardSectionCodec("discover", AccountSelectionPreferences.serializer()) {
+            AccountSelectionPreferences()
+        }
+
+    val compose: SectionCodec<ComposeConfigData> =
+        StandardSectionCodec("compose", ComposeConfigData.serializer()) {
+            ComposeConfigData()
+        }
+
+    val oauthPending: SectionCodec<PlatformOAuthPendingData> =
+        StandardSectionCodec("oauth_pending", PlatformOAuthPendingData.serializer()) {
+            PlatformOAuthPendingData()
+        }
 }
 
 internal object AppSettingsSectionCodec : SectionCodec<AppSettings> {

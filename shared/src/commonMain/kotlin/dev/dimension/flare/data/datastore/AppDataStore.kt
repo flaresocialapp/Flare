@@ -1,5 +1,6 @@
 package dev.dimension.flare.data.datastore
 
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
@@ -11,7 +12,7 @@ import dev.dimension.flare.data.datastore.model.PlatformOAuthPendingData
 import dev.dimension.flare.data.datastore.toml.AppSettingsSectionCodec
 import dev.dimension.flare.data.datastore.toml.AppearanceSectionCodec
 import dev.dimension.flare.data.datastore.toml.ProxySettingsSectionCodec
-import dev.dimension.flare.data.datastore.toml.StandardSectionCodec
+import dev.dimension.flare.data.datastore.toml.StateSectionCodecs
 import dev.dimension.flare.data.datastore.toml.TabSettingsSectionCodec
 import dev.dimension.flare.data.io.FileStorage
 import dev.dimension.flare.data.model.ProxySettings
@@ -28,37 +29,11 @@ internal class AppDataStore(
     }
 
     private val settingsDocumentStore: DataStore<TomlDocument> by lazy {
-        DataStoreFactory.create(
-            storage =
-                createDataStoreStorage(
-                    name = SETTINGS_FILE_NAME,
-                    serializer = TomlDocumentSerializer(),
-                    fileStorage = fileStorage,
-                ),
-            corruptionHandler =
-                ReplaceFileCorruptionHandler {
-                    legacyBridge.backupCorrupt(SETTINGS_FILE_NAME)
-                    TomlDocument()
-                },
-            migrations = listOf(SettingsLegacyMigration(legacyBridge)),
-        )
+        createDocumentDataStore(SETTINGS_FILE_NAME, SettingsLegacyMigration(legacyBridge))
     }
 
     private val stateDocumentStore: DataStore<TomlDocument> by lazy {
-        DataStoreFactory.create(
-            storage =
-                createDataStoreStorage(
-                    name = STATE_FILE_NAME,
-                    serializer = TomlDocumentSerializer(),
-                    fileStorage = fileStorage,
-                ),
-            corruptionHandler =
-                ReplaceFileCorruptionHandler {
-                    legacyBridge.backupCorrupt(STATE_FILE_NAME)
-                    TomlDocument()
-                },
-            migrations = listOf(StateLegacyMigration(legacyBridge)),
-        )
+        createDocumentDataStore(STATE_FILE_NAME, StateLegacyMigration(legacyBridge))
     }
 
     val appSettingsStore: DataStore<AppSettings> by lazy {
@@ -78,49 +53,43 @@ internal class AppDataStore(
     }
 
     val homeTimelinePreferences: DataStore<HomeTimelinePreferences> by lazy {
-        SectionDataStore(
-            stateDocumentStore,
-            StandardSectionCodec("home_timeline", HomeTimelinePreferences.serializer()) {
-                HomeTimelinePreferences()
-            },
-        )
+        SectionDataStore(stateDocumentStore, StateSectionCodecs.homeTimeline)
     }
 
     val notificationPreferences: DataStore<AccountSelectionPreferences> by lazy {
-        SectionDataStore(
-            stateDocumentStore,
-            StandardSectionCodec("notification", AccountSelectionPreferences.serializer()) {
-                AccountSelectionPreferences()
-            },
-        )
+        SectionDataStore(stateDocumentStore, StateSectionCodecs.notification)
     }
 
     val discoverPreferences: DataStore<AccountSelectionPreferences> by lazy {
-        SectionDataStore(
-            stateDocumentStore,
-            StandardSectionCodec("discover", AccountSelectionPreferences.serializer()) {
-                AccountSelectionPreferences()
-            },
-        )
+        SectionDataStore(stateDocumentStore, StateSectionCodecs.discover)
     }
 
     val composeConfigData: DataStore<ComposeConfigData> by lazy {
-        SectionDataStore(
-            stateDocumentStore,
-            StandardSectionCodec("compose", ComposeConfigData.serializer()) {
-                ComposeConfigData()
-            },
-        )
+        SectionDataStore(stateDocumentStore, StateSectionCodecs.compose)
     }
 
     val platformOAuthPendingStore: DataStore<PlatformOAuthPendingData> by lazy {
-        SectionDataStore(
-            stateDocumentStore,
-            StandardSectionCodec("oauth_pending", PlatformOAuthPendingData.serializer()) {
-                PlatformOAuthPendingData()
-            },
-        )
+        SectionDataStore(stateDocumentStore, StateSectionCodecs.oauthPending)
     }
+
+    private fun createDocumentDataStore(
+        fileName: String,
+        migration: DataMigration<TomlDocument>,
+    ): DataStore<TomlDocument> =
+        DataStoreFactory.create(
+            storage =
+                createDataStoreStorage(
+                    name = fileName,
+                    serializer = TomlDocumentSerializer(),
+                    fileStorage = fileStorage,
+                ),
+            corruptionHandler =
+                ReplaceFileCorruptionHandler {
+                    legacyBridge.backupCorrupt(fileName)
+                    TomlDocument()
+                },
+            migrations = listOf(migration),
+        )
 
     private companion object {
         const val SETTINGS_FILE_NAME = "settings.toml"

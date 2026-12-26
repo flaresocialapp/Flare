@@ -84,6 +84,17 @@ class TomlDocumentStoreTest {
         }
 
     @Test
+    fun serializerThrowsCorruptionExceptionOnInvalidUtf8Bytes() =
+        runTest {
+            val serializer = TomlDocumentSerializer()
+            val invalidUtf8 = Buffer().write(byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x80.toByte()))
+
+            assertFailsWith<CorruptionException> {
+                serializer.readFrom(invalidUtf8)
+            }
+        }
+
+    @Test
     fun corruptFileTriggersBackupAndRecoversWithDefaults() =
         runTest {
             val fileName = "settings.toml"
