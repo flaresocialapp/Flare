@@ -1061,6 +1061,7 @@
     <string name="manga_detail_start_chapter">阅读：%1$s</string>
     <string name="manga_detail_continue_chapter">继续阅读：%1$s</string>
     <string name="manga_detail_read_progress">已读 %1$d / %2$d</string>
+    <string name="manga_detail_refresh">刷新</string>
     <string name="manga_detail_chapters_title">章节</string>
     <string name="manga_detail_tab_comments">评论</string>
     <string name="manga_detail_tab_recommendations">推荐</string>

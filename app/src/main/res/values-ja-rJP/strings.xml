@@ -1016,6 +1016,7 @@
     <string name="manga_detail_start_chapter">読む: %1$s</string>
     <string name="manga_detail_continue_chapter">続きを読む: %1$s</string>
     <string name="manga_detail_read_progress">%1$d / %2$d 既読</string>
+    <string name="manga_detail_refresh">更新</string>
     <string name="manga_detail_chapters_title">チャプター</string>
     <string name="manga_detail_tab_comments">コメント</string>
     <string name="manga_detail_tab_recommendations">おすすめ</string>

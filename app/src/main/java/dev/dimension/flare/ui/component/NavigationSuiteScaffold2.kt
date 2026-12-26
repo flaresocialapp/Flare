@@ -110,6 +110,8 @@ fun NavigationSuiteScaffold2(
     wideNavigationRailState: WideNavigationRailState,
     modifier: Modifier = Modifier,
     bottomBarAutoHideEnabled: Boolean = true,
+    hideBottomBar: Boolean = false,
+    podcastBottomClearance: Dp = 0.dp,
     showFab: Boolean = true,
     useSharedFabTransform: Boolean = false,
     onFabClicked: () -> Unit = {},
@@ -287,6 +289,7 @@ fun NavigationSuiteScaffold2(
                             0.dp
                         } +
                         if (
+                            !hideBottomBar &&
                             scope.itemList.any { item ->
                                 item is NavigationSuiteItem.DefaultItem && item.selected
                             } && layoutType == NavigationSuiteType.NavigationBar
@@ -305,7 +308,7 @@ fun NavigationSuiteScaffold2(
                                 ).getBottom(this)
                                 .toDp()
                         },
-                    LocalBottomBarShowing provides (layoutType == NavigationSuiteType.NavigationBar),
+                    LocalBottomBarShowing provides (layoutType == NavigationSuiteType.NavigationBar && !hideBottomBar),
                 ) {
                     content.invoke()
                 }
@@ -340,7 +343,13 @@ fun NavigationSuiteScaffold2(
                                     WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom,
                                 ),
                             ).let {
-                                if (!isHidden) {
+                                if (hideBottomBar) {
+                                    if (podcastBottomClearance > 0.dp) {
+                                        it.padding(bottom = podcastBottomClearance)
+                                    } else {
+                                        it
+                                    }
+                                } else if (!isHidden) {
                                     if (isFloating) {
                                         it.padding(bottom = bottomBarHeight)
                                     } else {
@@ -374,7 +383,8 @@ fun NavigationSuiteScaffold2(
                 }
 
                 val showBottomChrome =
-                    layoutType == NavigationSuiteType.NavigationBar &&
+                    !hideBottomBar &&
+                        layoutType == NavigationSuiteType.NavigationBar &&
                         scope.itemList.any { item -> item is NavigationSuiteItem.DefaultItem && item.selected } &&
                         (
                             bottomBarState != BottomBarState.FloatingHidden &&

@@ -22,6 +22,7 @@ import dev.dimension.flare.ui.render.RenderContent
 import dev.dimension.flare.ui.render.UiRichText
 import dev.dimension.flare.ui.render.toUiPlainText
 import dev.dimension.flare.ui.render.uiRichTextOf
+import dev.dimension.flare.ui.route.Route
 import kotlinx.collections.immutable.persistentListOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -449,5 +450,89 @@ class MangaDetailScreenTest {
         assertTrue(shouldUseEqualWidthMangaTabs(2))
         assertFalse(shouldUseEqualWidthMangaTabs(3))
         assertFalse(shouldUseEqualWidthMangaTabs(4))
+    }
+
+    @Test
+    fun shouldShowAndroidMangaFloatingToolbarFollowsHeroCtaVisibilityAndLayout() {
+        assertTrue(
+            shouldShowAndroidMangaFloatingToolbar(
+                isWideScreen = false,
+                hasLoadedDetail = true,
+                hasPrimaryReadTarget = true,
+                isHeroReadCtaVisible = false,
+            ),
+        )
+        assertFalse(
+            shouldShowAndroidMangaFloatingToolbar(
+                isWideScreen = false,
+                hasLoadedDetail = true,
+                hasPrimaryReadTarget = true,
+                isHeroReadCtaVisible = true,
+            ),
+        )
+        assertFalse(
+            shouldShowAndroidMangaFloatingToolbar(
+                isWideScreen = true,
+                hasLoadedDetail = true,
+                hasPrimaryReadTarget = true,
+                isHeroReadCtaVisible = false,
+            ),
+        )
+        assertFalse(
+            shouldShowAndroidMangaFloatingToolbar(
+                isWideScreen = false,
+                hasLoadedDetail = true,
+                hasPrimaryReadTarget = false,
+                isHeroReadCtaVisible = false,
+            ),
+        )
+        assertFalse(
+            shouldShowAndroidMangaFloatingToolbar(
+                isWideScreen = false,
+                hasLoadedDetail = false,
+                hasPrimaryReadTarget = true,
+                isHeroReadCtaVisible = false,
+            ),
+        )
+    }
+
+    @Test
+    fun computeAndroidMangaTabBottomClearanceReservesRoomForFloatingToolbarOnlyOnCompactWithTarget() {
+        assertEquals(
+            112.dp,
+            computeAndroidMangaTabBottomClearance(
+                baseBottomPadding = 16.dp,
+                isWideScreen = false,
+                hasPrimaryReadTarget = true,
+            ),
+        )
+        assertEquals(
+            40.dp,
+            computeAndroidMangaTabBottomClearance(
+                baseBottomPadding = 16.dp,
+                isWideScreen = false,
+                hasPrimaryReadTarget = false,
+            ),
+        )
+        assertEquals(
+            40.dp,
+            computeAndroidMangaTabBottomClearance(
+                baseBottomPadding = 16.dp,
+                isWideScreen = true,
+                hasPrimaryReadTarget = true,
+            ),
+        )
+    }
+
+    @Test
+    fun shouldHideGlobalBottomBarForRouteTargetsMangaDetailOnly() {
+        val mangaDetailRoute =
+            Route.Manga.Detail(
+                mangaKey = MicroBlogKey("m-1", "manga.example"),
+                accountType = AccountType.GuestPlugin(platformId = "manga-plat", host = "manga.example"),
+            )
+        assertTrue(shouldHideGlobalBottomBarForRoute(mangaDetailRoute))
+        assertFalse(shouldHideGlobalBottomBarForRoute(Route.Home))
+        assertFalse(shouldHideGlobalBottomBarForRoute(null))
     }
 }
