@@ -5,12 +5,16 @@ import androidx.compose.ui.graphics.Color
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamicColorScheme
 import com.materialkolor.dynamiccolor.ColorSpec
+import dev.dimension.flare.data.datasource.microblog.ActionMenu
 import dev.dimension.flare.model.AccountType
 import dev.dimension.flare.model.MicroBlogKey
 import dev.dimension.flare.ui.model.ClickEvent
 import dev.dimension.flare.ui.model.MangaReadingDirection
 import dev.dimension.flare.ui.model.TranslationBarState
+import dev.dimension.flare.ui.model.UiIcon
+import dev.dimension.flare.ui.model.UiMangaChapter
 import dev.dimension.flare.ui.model.UiMangaDetail
+import dev.dimension.flare.ui.presenter.manga.UiMangaChapterItem
 import dev.dimension.flare.ui.render.RenderContent
 import dev.dimension.flare.ui.render.UiRichText
 import dev.dimension.flare.ui.render.toUiPlainText
@@ -307,5 +311,83 @@ class MangaDetailScreenTest {
         assertEquals(coverGeneratedLight.surfaceContainerLow, expressiveResolved.background)
         assertEquals(coverGeneratedLight.surfaceContainerLowest, expressiveResolved.surface)
         assertEquals(coverGeneratedLight.surfaceContainerLowest, expressiveResolved.surfaceContainerHigh)
+    }
+
+    @Test
+    fun resolveMangaReadProgressSummarySuppressesEmptyZeroReadAndSingleChapter() {
+        fun chapterItem(
+            id: String,
+            isRead: Boolean,
+        ): UiMangaChapterItem =
+            UiMangaChapterItem(
+                chapter = UiMangaChapter(id, "Ch $id", null, null, false, null),
+                isRead = isRead,
+                isCurrent = false,
+                lastPageIndex = 0,
+                pageCount = 0,
+            )
+
+        assertFalse(resolveMangaReadProgressSummary(emptyList()).shouldDisplay)
+        assertFalse(resolveMangaReadProgressSummary(listOf(chapterItem("1", true))).shouldDisplay)
+        assertFalse(
+            resolveMangaReadProgressSummary(listOf(chapterItem("1", false), chapterItem("2", false))).shouldDisplay,
+        )
+
+        val multi =
+            resolveMangaReadProgressSummary(
+                listOf(chapterItem("1", true), chapterItem("2", true), chapterItem("3", false)),
+            )
+        assertEquals(MangaReadProgressSummary(readCount = 2, totalCount = 3), multi)
+        assertTrue(multi.shouldDisplay)
+    }
+
+    @Test
+    fun dividerOnlyActionsFallBackToStandaloneBookmarkButton() {
+        val dividerOnly = persistentListOf<ActionMenu>(ActionMenu.Divider)
+        assertTrue(visibleNonDividerMangaActions(dividerOnly).isEmpty())
+
+        val detailWithDividerAndBookmark =
+            UiMangaDetail(
+                pluginId = "plugin.manga",
+                platformId = "manga-plat",
+                mangaKey = MicroBlogKey("m-div", "manga.example"),
+                accountType = AccountType.GuestPlugin(platformId = "manga-plat", host = "manga.example"),
+                title = "Divider Actions",
+                altTitles = persistentListOf(),
+                cover = null,
+                author = null,
+                authors = persistentListOf(),
+                artists = persistentListOf(),
+                status = null,
+                content = null,
+                url = null,
+                updatedAt = null,
+                readingDirection = MangaReadingDirection.Rtl,
+                tagGroups = persistentListOf(),
+                chapterGroups = persistentListOf(),
+                isBookmarked = true,
+                bookmarkAction = ClickEvent.Noop,
+                actions = dividerOnly,
+                sourceLanguages = persistentListOf(),
+            )
+        assertTrue(shouldShowMangaBookmarkFallback(detailWithDividerAndBookmark))
+
+        val realAction = ActionMenu.Item(updateKey = "like", icon = UiIcon.Like)
+        val detailWithRealAction =
+            detailWithDividerAndBookmark.copy(actions = persistentListOf(ActionMenu.Divider, realAction))
+        assertEquals(1, visibleNonDividerMangaActions(detailWithRealAction.actions).size)
+        assertFalse(shouldShowMangaBookmarkFallback(detailWithRealAction))
+    }
+
+    @Test
+    fun resolveHeroCreatorNamesTrimsDeduplicatesAndSkipsBlanks() {
+        assertEquals(
+            "Haruka Aoki · Kenji Sato",
+            resolveHeroCreatorNames(
+                authors = listOf("  Haruka Aoki ", "", "   "),
+                artists = listOf("Haruka Aoki", "Kenji Sato", " "),
+            ),
+        )
+        assertEquals("", resolveHeroCreatorNames(listOf("  "), emptyList()))
     }
 }
