@@ -67,12 +67,16 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.protobuf.ProtoBuf
 import kotlinx.serialization.protobuf.ProtoNumber
+import okio.ForwardingFileSystem
+import okio.IOException
 import okio.Path
+import okio.Source
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -673,6 +677,49 @@ class LegacyProtoMigrationsTest {
             assertFalse(rawToml.contains("translation"))
             assertFalse(rawToml.contains("preTranslation"))
             assertFalse(bridge.exists("app_settings.pb"))
+        }
+
+    @Test
+    fun transientReadFailureDuringMigrationAbortsWithoutDeletingLegacyFilesAndRetriesCleanly() =
+        runTest {
+            val appSettings = AppSettings(version = "2.5.0", language = "ko", mxgaEnabled = true)
+            val proxySettings = ProxySettings(global = ProxyPolicy(mode = ProxyMode.DIRECT))
+            seedPb("app_settings.pb", ProtoBuf.encodeToByteArray(appSettings))
+            seedPb("proxy_settings.pb", ProtoBuf.encodeToByteArray(proxySettings))
+
+            var failReads = true
+            val flakyFs =
+                object : ForwardingFileSystem(fileStorage.fileSystem) {
+                    override fun source(file: Path): Source {
+                        if (failReads && file.name == "app_settings.pb") {
+                            throw IOException("transient lock")
+                        }
+                        return super.source(file)
+                    }
+                }
+            val flakyStorage = OkioFileStorage(flakyFs, root)
+            val flakyBridge = createLegacyDataStoreBridge(flakyStorage)
+            val documentStore =
+                DataStoreFactory.create(
+                    storage = createDataStoreStorage("settings.toml", TomlDocumentSerializer(), flakyStorage),
+                    migrations = listOf(SettingsLegacyMigration(flakyBridge)),
+                    scope = storeScope,
+                )
+
+            assertFailsWith<IOException> {
+                documentStore.data.first()
+            }
+            assertTrue(fileStorage.exists(fileStorage.dataStoreFile("app_settings.pb")))
+            assertTrue(fileStorage.exists(fileStorage.dataStoreFile("proxy_settings.pb")))
+            assertFalse(fileStorage.exists(fileStorage.dataStoreFile("settings.toml")))
+
+            failReads = false
+
+            assertEquals(appSettings, SectionDataStore(documentStore, AppSettingsSectionCodec).data.first())
+            assertEquals(proxySettings, SectionDataStore(documentStore, ProxySettingsSectionCodec).data.first())
+            assertFalse(fileStorage.exists(fileStorage.dataStoreFile("app_settings.pb")))
+            assertFalse(fileStorage.exists(fileStorage.dataStoreFile("proxy_settings.pb")))
+            assertTrue(fileStorage.exists(fileStorage.dataStoreFile("settings.toml")))
         }
 
     @Serializable

@@ -3,6 +3,7 @@ package dev.dimension.flare.data.datastore
 import dev.dimension.flare.common.PlatformDispatchers
 import dev.dimension.flare.data.io.FileStorage
 import kotlinx.coroutines.withContext
+import okio.FileNotFoundException
 
 internal actual fun createLegacyDataStoreBridge(fileStorage: FileStorage): LegacyDataStoreBridge = NonWebLegacyDataStoreBridge(fileStorage)
 
@@ -18,16 +19,21 @@ private class NonWebLegacyDataStoreBridge(
         withContext(PlatformDispatchers.IO) {
             val path = fileStorage.dataStoreFile(name)
             if (!fileStorage.exists(path)) return@withContext null
-            runCatching { fileStorage.read(path) }.getOrNull()
+            try {
+                fileStorage.read(path)
+            } catch (_: FileNotFoundException) {
+                null
+            }
         }
 
     override suspend fun delete(name: String) {
         withContext(PlatformDispatchers.IO) {
             val path = fileStorage.dataStoreFile(name)
-            runCatching {
+            try {
                 if (fileStorage.exists(path)) {
                     fileStorage.delete(path)
                 }
+            } catch (_: FileNotFoundException) {
             }
         }
     }

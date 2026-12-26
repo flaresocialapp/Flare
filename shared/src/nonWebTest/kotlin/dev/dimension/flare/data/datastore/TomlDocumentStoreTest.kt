@@ -34,7 +34,10 @@ import kotlinx.serialization.json.putJsonObject
 import okio.Buffer
 import okio.BufferedSink
 import okio.BufferedSource
+import okio.ForwardingFileSystem
+import okio.IOException
 import okio.Path
+import okio.Source
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -380,6 +383,28 @@ class TomlDocumentStoreTest {
             bridge.delete(name)
             assertFalse(bridge.exists(name))
             assertNull(bridge.readBytes(name))
+        }
+
+    @Test
+    fun legacyDataStoreBridgePropagatesReadIoFailures() =
+        runTest {
+            val name = "locked_legacy.pb"
+            fileStorage.write(fileStorage.dataStoreFile(name), byteArrayOf(0x01, 0x02))
+            val failingFs =
+                object : ForwardingFileSystem(fileStorage.fileSystem) {
+                    override fun source(file: Path): Source {
+                        if (file.name == name) {
+                            throw IOException("transient read error")
+                        }
+                        return super.source(file)
+                    }
+                }
+            val failingBridge = createLegacyDataStoreBridge(OkioFileStorage(failingFs, root))
+
+            assertTrue(failingBridge.exists(name))
+            assertFailsWith<IOException> {
+                failingBridge.readBytes(name)
+            }
         }
 
     private fun appSectionCodec() = StandardSectionCodec("app", AppSettings.serializer()) { AppSettings() }
