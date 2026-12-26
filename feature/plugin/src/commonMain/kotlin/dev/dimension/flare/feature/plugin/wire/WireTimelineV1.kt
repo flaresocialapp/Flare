@@ -107,6 +107,7 @@ public sealed interface NavigationTargetV1 {
         val pageId: String,
         val title: WireTextV1,
         val parameters: Map<String, String> = emptyMap(),
+        val display: TimelineDisplayV1 = TimelineDisplayV1.List,
     ) : NavigationTargetV1
 
     @Serializable

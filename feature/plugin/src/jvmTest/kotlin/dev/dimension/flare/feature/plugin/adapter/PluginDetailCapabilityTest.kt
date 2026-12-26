@@ -60,6 +60,7 @@ import dev.dimension.flare.ui.model.UriLauncher
 import dev.dimension.flare.ui.model.postEventOrNull
 import dev.dimension.flare.ui.presenter.compose.ComposeStatus
 import dev.dimension.flare.ui.route.DeeplinkRoute
+import dev.dimension.flare.ui.route.TimelinePageDisplay
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -1807,6 +1808,108 @@ class PluginDetailCapabilityTest {
             assertEquals("c-1", guestComments.single().statusKey.id)
             assertEquals("rec-1", guestRecs.single().statusKey.id)
             assertNotSame(platform.guestDataSource(mangaKey.host, "fr"), platform.guestDataSource(mangaKey.host, "en"))
+        }
+
+    @Test
+    fun mangaTagTimelinePagePreservesGridDisplayThroughPluginRuntime() =
+        runTest {
+            val manifest =
+                """
+                {
+                  "schemaVersion": 1,
+                  "apiVersion": 2,
+                  "id": "dev.example.manga.tags",
+                  "version": "1.0.0",
+                  "name": "Manga Tag Test",
+                  "permissions": { "mediaNetwork": true },
+                  "platform": {
+                    "id": "MangaTagTest",
+                    "name": "Manga Tag Test",
+                    "guest": { "enabled": true, "origin": "$ORIGIN" },
+                    "capabilities": {
+                      "flare.datasource.manga/v1": {
+                        "operations": {
+                          "detail": {},
+                          "pages": {}
+                        }
+                      },
+                      "flare.datasource.timeline-page/v1": {
+                        "operations": {
+                          "load": { "directions": ["refresh"] }
+                        }
+                      }
+                    }
+                  }
+                }
+                """.trimIndent()
+            val script =
+                """
+                defineFlareSocialPlugin({
+                  capabilities: {
+                    manga: {
+                      detail(request) {
+                        return {
+                          key: request.key,
+                          title: "Tagged Series",
+                          tags: [
+                            {
+                              name: "Sci-Fi",
+                              target: {
+                                type: "timelinePage",
+                                pageId: "tag-manga",
+                                title: { value: "Sci-Fi" },
+                                parameters: { tag: "sci-fi" },
+                                display: "Grid"
+                              }
+                            },
+                            {
+                              name: "Comments",
+                              target: {
+                                type: "timelinePage",
+                                pageId: "tag-list",
+                                title: { value: "Comments" }
+                              }
+                            }
+                          ],
+                          chapters: [{ id: "ch-1", title: "Chapter 1" }]
+                        };
+                      },
+                      pages() {
+                        return { pages: [{ id: "p-1", media: { id: "img-1", type: "image", url: "https://plugin.example/1.jpg" } }] };
+                      }
+                    },
+                    timelinePage: {
+                      load() {
+                        return { items: [], endReached: true };
+                      }
+                    }
+                  }
+                });
+                """.trimIndent()
+            val plugin = install(manifest, script)
+            val source = authenticated(plugin, accountKey = MicroBlogKey("account-1", "plugin.example"))
+            val manga = requireNotNull(source.capabilitySet.manga)
+            val detailCache = manga.mangaDetail(MicroBlogKey("m1", "plugin.example"))
+            val loaded =
+                withContext(Dispatchers.Default) {
+                    assertIs<LoadState.NotLoading>(detailCache.refreshState.first { it !is LoadState.Loading })
+                    assertIs<CacheState.Success<UiMangaDetail>>(detailCache.data.first { it is CacheState.Success }).data
+                }
+            val tags = loaded.tagGroups.single().tags
+            val gridRoute =
+                assertIs<DeeplinkRoute.Timeline.Page>(
+                    DeeplinkRoute.parse(assertIs<ClickEvent.Deeplink>(tags[0].clickEvent).url),
+                )
+            assertEquals("tag-manga", gridRoute.pageId)
+            assertEquals(mapOf("tag" to "sci-fi"), gridRoute.parameters)
+            assertEquals(TimelinePageDisplay.Grid, gridRoute.display)
+
+            val listRoute =
+                assertIs<DeeplinkRoute.Timeline.Page>(
+                    DeeplinkRoute.parse(assertIs<ClickEvent.Deeplink>(tags[1].clickEvent).url),
+                )
+            assertEquals("tag-list", listRoute.pageId)
+            assertEquals(TimelinePageDisplay.List, listRoute.display)
         }
 
     @Test

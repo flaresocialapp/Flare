@@ -126,9 +126,10 @@ struct TimelinePageScreen: View {
             data: presenter.state.listState,
             detailStatusKey: page.detailStatusKey,
             key: presenter.key,
+            allowGalleryMode: TimelinePagePresenter.companion.allowsGalleryMode(page: page),
             columnPolicy: .single
         )
-        .environment(\.timelineAppearance, TimelinePagePresenter.companion.appearance(base: timelineAppearance))
+        .environment(\.timelineAppearance, TimelinePagePresenter.companion.appearance(base: timelineAppearance, page: page))
         .navigationTitle(page.title.text)
         .refreshable { try? await presenter.state.refreshSuspend() }
         .onAppear { presenter.state.setActive(active: true) }

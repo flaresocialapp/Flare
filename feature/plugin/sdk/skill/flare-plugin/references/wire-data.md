@@ -195,8 +195,8 @@ translation state, render hashes and callbacks remain Host-owned.
 Navigation targets are `{ type: "post" | "profile" | "article" | "gallery" | "manga", key }`,
 `{ type: "mangaChapter", key, chapterId }` (direct chapter entry into the manga reader),
 or `{ type: "link", url }`. API v2 also accepts
-`{ type: "timelinePage", pageId, title: WireTextV1, parameters?: Record<string, string> }`
-on posts (including quote posts), feeds and messages. A Post's optional target
+`{ type: "timelinePage", pageId, title: WireTextV1, parameters?: Record<string, string>, display?: "List" | "Grid" }`
+on posts (including quote posts), feeds, messages, and manga tags. A Post's optional target
 overrides navigation without changing existing detailType hit/media handling.
 Keep the target stable for an entity key and include it in full entity updates.
 See [temporary pages](capabilities.md#api-v2-temporary-timeline-pages).

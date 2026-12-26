@@ -160,7 +160,22 @@ const invalidMangaPage: MangaPageV1 = { id: "p-video", media: { id: "m2", type: 
 const invalidMangaCover: MangaV1 = { key: profile.key, title: "Manga", cover: { ...media, type: "gif" } };
 // @ts-expect-error A manga page image callback can only resolve image or gif.
 const invalidMangaPageImage: NonNullable<MangaServiceV1["pageImage"]> = () => ({ ...media, type: "video" });
-void [invalidMangaPage, invalidMangaCover, invalidMangaPageImage];
+const gridTagPage: NavigationTargetV1 = {
+  type: "timelinePage",
+  pageId: "tag-manga",
+  title: { value: "Sci-Fi" },
+  parameters: { tag: "sci-fi" },
+  display: "Grid",
+};
+const listPage: NavigationTargetV1 = {
+  type: "timelinePage",
+  pageId: "replies",
+  title: { value: "Replies" },
+  display: "List",
+};
+// @ts-expect-error TimelinePage display accepts only "List" or "Grid".
+const invalidPageDisplay: NavigationTargetV1 = { type: "timelinePage", pageId: "bad", title: { value: "Bad" }, display: "gallery" };
+void [invalidMangaPage, invalidMangaCover, invalidMangaPageImage, gridTagPage, listPage, invalidPageDisplay];
 const md5: Promise<string> = flare.crypto.md5("abc");
 const extracted: Promise<Record<string, JsonValue>> = flare.html.extract({
   html: "<main><a href='/1'>One</a></main>",

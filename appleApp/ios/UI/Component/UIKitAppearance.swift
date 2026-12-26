@@ -120,7 +120,7 @@ struct TimelineUIKitAppearance: Equatable {
         isMultipleColumn: Bool,
         usesGroupedBackgroundOverride: Bool? = nil
     ) -> UIColor {
-        let usesGroupedBackground = usesGroupedBackgroundOverride ?? (displayMode == .card || isMultipleColumn)
+        let usesGroupedBackground = usesGroupedBackgroundOverride ?? (displayMode != .plain || isMultipleColumn)
         return usesGroupedBackground ? .systemGroupedBackground : .systemBackground
     }
 

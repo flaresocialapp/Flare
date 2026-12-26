@@ -46,6 +46,7 @@ import dev.dimension.flare.feature.plugin.wire.RichTextV1
 import dev.dimension.flare.feature.plugin.wire.SemanticActionV1
 import dev.dimension.flare.feature.plugin.wire.SocialListV1
 import dev.dimension.flare.feature.plugin.wire.TimelineDescriptorV1
+import dev.dimension.flare.feature.plugin.wire.TimelineDisplayV1
 import dev.dimension.flare.feature.plugin.wire.TimelineItemV1
 import dev.dimension.flare.feature.plugin.wire.VisibilityV1
 import dev.dimension.flare.feature.plugin.wire.WireTextV1
@@ -68,6 +69,8 @@ import dev.dimension.flare.ui.model.UiTimelineV2
 import dev.dimension.flare.ui.model.asType
 import dev.dimension.flare.ui.model.withProxy
 import dev.dimension.flare.ui.route.DeeplinkRoute
+import dev.dimension.flare.ui.route.TimelinePageDisplay
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -1324,6 +1327,98 @@ class PluginWireMapperV1Test {
         assertEquals(true, feedTrueOverride.preferredShowGalleryContent)
     }
 
+    @Test
+    fun timelinePageTargetMapsDisplayModeAndRejectsInvalidWireValues() {
+        val omitted =
+            assertIs<NavigationTargetV1.TimelinePage>(
+                PluginJsonV1.decodeFromString<NavigationTargetV1>(
+                    """{"type":"timelinePage","pageId":"replies","title":{"value":"Replies"}}""",
+                ),
+            )
+        assertEquals(TimelineDisplayV1.List, omitted.display)
+
+        val explicitList =
+            assertIs<NavigationTargetV1.TimelinePage>(
+                PluginJsonV1.decodeFromString<NavigationTargetV1>(
+                    """{"type":"timelinePage","pageId":"replies","title":{"value":"Replies"},"display":"List"}""",
+                ),
+            )
+        assertEquals(TimelineDisplayV1.List, explicitList.display)
+
+        val explicitGrid =
+            assertIs<NavigationTargetV1.TimelinePage>(
+                PluginJsonV1.decodeFromString<NavigationTargetV1>(
+                    """{"type":"timelinePage","pageId":"tag","title":{"value":"Sci-Fi"},"parameters":{"tag":"sci-fi"},"display":"Grid"}""",
+                ),
+            )
+        assertEquals(TimelineDisplayV1.Grid, explicitGrid.display)
+
+        assertFailsWith<SerializationException> {
+            PluginJsonV1.decodeFromString<NavigationTargetV1>(
+                """{"type":"timelinePage","pageId":"tag","title":{"value":"Bad"},"display":"gallery"}""",
+            )
+        }
+        assertFailsWith<SerializationException> {
+            PluginJsonV1.decodeFromString<NavigationTargetV1>(
+                """{"type":"timelinePage","pageId":"tag","title":{"value":"Null"},"display":null}""",
+            )
+        }
+
+        val manga =
+            MangaV1(
+                key = EntityKeyV1("m-tag", "remote.example"),
+                title = "Tagged Manga",
+                tags =
+                    listOf(
+                        MangaTagV1(
+                            name = "Sci-Fi",
+                            target =
+                                NavigationTargetV1.TimelinePage(
+                                    pageId = "tag-manga",
+                                    title = WireTextV1(value = "Sci-Fi"),
+                                    parameters = mapOf("tag" to "sci-fi"),
+                                    display = TimelineDisplayV1.Grid,
+                                ),
+                        ),
+                        MangaTagV1(
+                            name = "DefaultList",
+                            target =
+                                NavigationTargetV1.TimelinePage(
+                                    pageId = "tag-list",
+                                    title = WireTextV1(value = "DefaultList"),
+                                ),
+                        ),
+                    ),
+            )
+        val mappedTags =
+            mapper
+                .manga(manga)
+                .tagGroups
+                .single()
+                .tags
+        val gridRoute =
+            assertIs<DeeplinkRoute.Timeline.Page>(
+                DeeplinkRoute.parse(assertIs<ClickEvent.Deeplink>(mappedTags[0].clickEvent).url),
+            )
+        val listRoute =
+            assertIs<DeeplinkRoute.Timeline.Page>(
+                DeeplinkRoute.parse(assertIs<ClickEvent.Deeplink>(mappedTags[1].clickEvent).url),
+            )
+        assertEquals(TimelinePageDisplay.Grid, gridRoute.display)
+        assertEquals(mapOf("tag" to "sci-fi"), gridRoute.parameters)
+        assertEquals(TimelinePageDisplay.List, listRoute.display)
+
+        val withoutTimelinePage = createMapper(MicroBlogKey("me", "local.example"), timelinePageAvailable = false)
+        val disabledTagEvent =
+            withoutTimelinePage
+                .manga(manga)
+                .tagGroups
+                .single()
+                .tags[0]
+                .clickEvent
+        assertEquals(ClickEvent.Noop, disabledTagEvent)
+    }
+
     private fun createMapper(
         accountKey: MicroBlogKey?,
         mediaNetwork: Boolean = true,
@@ -1334,6 +1429,7 @@ class PluginWireMapperV1Test {
         profileAvailable: Boolean = true,
         mangaAvailable: Boolean = true,
         pageImageAvailable: Boolean = true,
+        timelinePageAvailable: Boolean = true,
         pluginId: String = "test.plugin",
         platformId: String = "Test",
         defaultMediaLayout: PostMediaLayout = PostMediaLayout.Grid,
@@ -1357,6 +1453,7 @@ class PluginWireMapperV1Test {
                             .filterKeys {
                                 (profileAvailable || it != PluginAbiV1.Capabilities.PROFILE) &&
                                     (mangaAvailable || it != PluginAbiV1.Capabilities.MANGA) &&
+                                    (timelinePageAvailable || it != PluginAbiV1.Capabilities.TIMELINE_PAGE) &&
                                     (
                                         composeAvailable ||
                                             (

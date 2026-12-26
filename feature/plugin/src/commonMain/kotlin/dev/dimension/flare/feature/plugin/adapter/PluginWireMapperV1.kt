@@ -46,6 +46,7 @@ import dev.dimension.flare.feature.plugin.wire.RichTextFormatV1
 import dev.dimension.flare.feature.plugin.wire.RichTextV1
 import dev.dimension.flare.feature.plugin.wire.SemanticActionV1
 import dev.dimension.flare.feature.plugin.wire.SocialListV1
+import dev.dimension.flare.feature.plugin.wire.TimelineDisplayV1
 import dev.dimension.flare.feature.plugin.wire.TimelineItemV1
 import dev.dimension.flare.feature.plugin.wire.TimelineUserV1
 import dev.dimension.flare.feature.plugin.wire.requireValid
@@ -92,6 +93,7 @@ import dev.dimension.flare.ui.render.toUi
 import dev.dimension.flare.ui.render.toUiPlainText
 import dev.dimension.flare.ui.render.uiRichTextOf
 import dev.dimension.flare.ui.route.DeeplinkRoute
+import dev.dimension.flare.ui.route.TimelinePageDisplay
 import io.ktor.http.URLProtocol
 import io.ktor.http.Url
 import kotlinx.collections.immutable.ImmutableList
@@ -404,6 +406,11 @@ internal class PluginWireMapperV1(
                             pageId = value.pageId,
                             title = value.title.toUiText(pluginId),
                             parameters = value.parameters,
+                            display =
+                                when (value.display) {
+                                    TimelineDisplayV1.List -> TimelinePageDisplay.List
+                                    TimelineDisplayV1.Grid -> TimelinePageDisplay.Grid
+                                },
                         ).takeIf { capabilities.canExpose(PluginAbiV1.Capabilities.TIMELINE_PAGE) }
                 }
 

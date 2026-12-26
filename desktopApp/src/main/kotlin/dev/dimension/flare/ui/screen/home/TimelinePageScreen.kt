@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.runtime.Composable
@@ -42,8 +43,21 @@ internal fun TimelinePageScreen(page: DeeplinkRoute.Timeline.Page) {
     }
     val list = rememberLazyStaggeredGridState()
     RegisterTabCallback(list, onRefresh = state::refreshSync)
+    TimelinePageContent(
+        page = page,
+        state = state,
+        list = list,
+    )
+}
+
+@Composable
+internal fun TimelinePageContent(
+    page: DeeplinkRoute.Timeline.Page,
+    state: TimelinePagePresenter.State,
+    list: LazyStaggeredGridState,
+) {
     CompositionLocalProvider(
-        LocalTimelineAppearance provides TimelinePagePresenter.appearance(LocalTimelineAppearance.current),
+        LocalTimelineAppearance provides TimelinePagePresenter.appearance(LocalTimelineAppearance.current, page),
     ) {
         Column(Modifier.fillMaxSize().padding(LocalWindowPadding.current)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -57,6 +71,7 @@ internal fun TimelinePageScreen(page: DeeplinkRoute.Timeline.Page) {
                 LazyStatusVerticalStaggeredGrid(
                     columns = StaggeredGridCells.Fixed(1),
                     state = list,
+                    allowGalleryMode = TimelinePagePresenter.allowsGalleryMode(page),
                 ) { status(state.listState, detailStatusKey = page.detailStatusKey) }
             }
         }
