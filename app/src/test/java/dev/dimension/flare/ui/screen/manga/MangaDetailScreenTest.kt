@@ -35,20 +35,6 @@ import org.junit.Test
 
 class MangaDetailScreenTest {
     @Test
-    fun computeAndroidMangaTopBarAlphaGuardsZeroMaxOffsetAndClampsOverscroll() {
-        assertEquals(0f, computeAndroidMangaTopBarAlpha(offset = 0f, maxOffset = 0f), 0.0001f)
-        assertEquals(0f, computeAndroidMangaTopBarAlpha(offset = Float.NaN, maxOffset = 200f), 0.0001f)
-        assertEquals(0f, computeAndroidMangaTopBarAlpha(offset = 50f, maxOffset = -10f), 0.0001f)
-        assertEquals(0f, computeAndroidMangaTopBarAlpha(offset = -80f, maxOffset = 200f), 0.0001f)
-        assertEquals(0.5f, computeAndroidMangaTopBarAlpha(offset = 100f, maxOffset = 200f), 0.0001f)
-        assertEquals(1f, computeAndroidMangaTopBarAlpha(offset = 260f, maxOffset = 200f), 0.0001f)
-        // NestedScrollViewState uses negative bounds (offset in maxOffset..0f, maxOffset <= 0f)
-        assertEquals(0f, computeAndroidMangaTopBarAlpha(offset = 0f, maxOffset = -200f), 0.0001f)
-        assertEquals(0.5f, computeAndroidMangaTopBarAlpha(offset = -100f, maxOffset = -200f), 0.0001f)
-        assertEquals(1f, computeAndroidMangaTopBarAlpha(offset = -260f, maxOffset = -200f), 0.0001f)
-    }
-
-    @Test
     fun buildAndroidMangaTabsAndClampSelectionHandlesCapabilityChanges() {
         assertEquals(listOf(AndroidMangaTab.Chapters), buildAndroidMangaTabs(false, false))
         assertEquals(
@@ -292,7 +278,7 @@ class MangaDetailScreenTest {
                 seedColor = Color(0xFF006399),
                 isDark = false,
                 isAmoled = false,
-                style = PaletteStyle.Expressive,
+                style = PaletteStyle.Content,
                 specVersion = ColorSpec.SpecVersion.SPEC_2025,
             )
 
@@ -338,7 +324,7 @@ class MangaDetailScreenTest {
                 seedColor = Color(0xFF006399),
                 isDark = true,
                 isAmoled = false,
-                style = PaletteStyle.Expressive,
+                style = PaletteStyle.Content,
                 specVersion = ColorSpec.SpecVersion.SPEC_2025,
             )
         val pureDark =
@@ -635,5 +621,23 @@ class MangaDetailScreenTest {
         assertEquals(0.dp, computePodcastBottomClearanceForRoute(route = mangaDetailRoute, isBigScreen = true))
         assertEquals(0.dp, computePodcastBottomClearanceForRoute(route = Route.Home, isBigScreen = false))
         assertEquals(0.dp, computePodcastBottomClearanceForRoute(route = null, isBigScreen = false))
+    }
+
+    @Test
+    fun computeAndroidMangaHeroTopBarAlphaReachesSolidBeforeSynopsisCrossesTopBar() {
+        assertEquals(0f, computeAndroidMangaHeroTopBarAlpha(offsetPx = 0f, fadeStartPx = 120f, fadeEndPx = 240f), 0.0001f)
+        assertEquals(0f, computeAndroidMangaHeroTopBarAlpha(offsetPx = 50f, fadeStartPx = 120f, fadeEndPx = 240f), 0.0001f)
+        assertEquals(0f, computeAndroidMangaHeroTopBarAlpha(offsetPx = Float.NaN, fadeStartPx = 120f, fadeEndPx = 240f), 0.0001f)
+        assertEquals(
+            0f,
+            computeAndroidMangaHeroTopBarAlpha(offsetPx = Float.NEGATIVE_INFINITY, fadeStartPx = 120f, fadeEndPx = 240f),
+            0.0001f,
+        )
+        assertEquals(0f, computeAndroidMangaHeroTopBarAlpha(offsetPx = -100f, fadeStartPx = 120f, fadeEndPx = 240f), 0.0001f)
+        assertEquals(0.5f, computeAndroidMangaHeroTopBarAlpha(offsetPx = -180f, fadeStartPx = 120f, fadeEndPx = 240f), 0.0001f)
+        assertEquals(1f, computeAndroidMangaHeroTopBarAlpha(offsetPx = -240f, fadeStartPx = 120f, fadeEndPx = 240f), 0.0001f)
+        assertEquals(1f, computeAndroidMangaHeroTopBarAlpha(offsetPx = -600f, fadeStartPx = 120f, fadeEndPx = 240f), 0.0001f)
+        assertEquals(0f, computeAndroidMangaHeroTopBarAlpha(offsetPx = -200f, fadeStartPx = 240f, fadeEndPx = 240f), 0.0001f)
+        assertEquals(0f, computeAndroidMangaHeroTopBarAlpha(offsetPx = -200f, fadeStartPx = 300f, fadeEndPx = 200f), 0.0001f)
     }
 }

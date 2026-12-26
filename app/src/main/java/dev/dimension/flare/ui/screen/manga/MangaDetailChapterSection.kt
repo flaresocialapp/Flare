@@ -600,9 +600,20 @@ private fun MangaExpressiveChaptersHeader(
                 shapes = ButtonDefaults.shapes(),
                 colors =
                     ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        containerColor =
+                            if (pureColorMode) {
+                                MaterialTheme.colorScheme.surface
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                        contentColor = MaterialTheme.colorScheme.primary,
                     ),
+                border =
+                    if (pureColorMode) {
+                        BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    } else {
+                        null
+                    },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier =
                     Modifier

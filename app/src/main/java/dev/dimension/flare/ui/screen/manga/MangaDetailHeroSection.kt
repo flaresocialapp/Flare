@@ -192,8 +192,8 @@ internal fun MangaExpressiveHeroHeader(
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    0.0f to backgroundColor.copy(alpha = 0.28f),
-                                    0.55f to backgroundColor.copy(alpha = 0.78f),
+                                    0.0f to backgroundColor.copy(alpha = 0.36f),
+                                    0.52f to backgroundColor.copy(alpha = 0.84f),
                                     1.0f to backgroundColor,
                                 ),
                             ),
@@ -440,65 +440,55 @@ internal fun MangaExpressiveHeroHeader(
 
                     if (showsBookmarkFallback) {
                         val isBookmarkEnabled = detail.bookmarkAction != ClickEvent.Noop
-                        Surface(
-                            shape = CircleShape,
-                            color =
-                                if (detail.isBookmarked) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHighest
-                                },
-                            border =
-                                if (!detail.isBookmarked && pureColorMode) {
-                                    BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                                } else {
-                                    null
-                                },
-                        ) {
-                            FilledTonalIconButton(
-                                onClick = {
-                                    detail.onBookmark.invoke(ClickContext(uriHandler::openUri))
-                                },
-                                enabled = isBookmarkEnabled,
-                                shapes = IconButtonDefaults.shapes(),
-                                colors =
-                                    IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor =
-                                            if (detail.isBookmarked) {
-                                                MaterialTheme.colorScheme.primaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceContainerHighest
-                                            },
-                                    ),
-                                modifier =
-                                    Modifier
-                                        .size(ButtonDefaults.MediumContainerHeight)
-                                        .testTag("manga_cta_bookmark_fallback"),
-                            ) {
-                                FAIcon(
-                                    imageVector =
+                        FilledTonalIconButton(
+                            onClick = {
+                                detail.onBookmark.invoke(ClickContext(uriHandler::openUri))
+                            },
+                            enabled = isBookmarkEnabled,
+                            shapes = IconButtonDefaults.shapes(),
+                            colors =
+                                IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor =
                                         if (detail.isBookmarked) {
-                                            UiIcon.Unlike.toImageVector()
+                                            MaterialTheme.colorScheme.secondaryContainer
                                         } else {
-                                            UiIcon.Like.toImageVector()
+                                            MaterialTheme.colorScheme.surfaceContainerHighest
                                         },
-                                    contentDescription =
-                                        stringResource(
-                                            if (detail.isBookmarked) {
-                                                R.string.channel_item_unfavourite
-                                            } else {
-                                                R.string.channel_item_favourite
-                                            },
-                                        ),
-                                    tint =
+                                    contentColor =
                                         if (detail.isBookmarked) {
-                                            MaterialTheme.colorScheme.error
-                                        } else {
                                             MaterialTheme.colorScheme.onSecondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
                                         },
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
+                                ),
+                            modifier =
+                                Modifier
+                                    .size(ButtonDefaults.MediumContainerHeight)
+                                    .testTag("manga_cta_bookmark_fallback"),
+                        ) {
+                            FAIcon(
+                                imageVector =
+                                    if (detail.isBookmarked) {
+                                        UiIcon.Unlike.toImageVector()
+                                    } else {
+                                        UiIcon.Like.toImageVector()
+                                    },
+                                contentDescription =
+                                    stringResource(
+                                        if (detail.isBookmarked) {
+                                            R.string.channel_item_unfavourite
+                                        } else {
+                                            R.string.channel_item_favourite
+                                        },
+                                    ),
+                                tint =
+                                    if (detail.isBookmarked) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
                     }
                 }
@@ -538,8 +528,8 @@ private fun MangaExpressiveStatusBadge(status: UiMangaStatus) {
         )
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.tertiaryContainer,
-        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     ) {
         Text(
             text = label,
@@ -647,8 +637,9 @@ private fun MangaExpressiveCollapsibleSynopsis(content: UiRichText) {
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                     modifier =
                         Modifier
                             .clip(CircleShape)
@@ -668,7 +659,7 @@ private fun MangaExpressiveCollapsibleSynopsis(content: UiRichText) {
                                 },
                             contentDescription =
                                 stringResource(if (expanded) R.string.expanded else R.string.collapsed),
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(14.dp),
                         )
                     }

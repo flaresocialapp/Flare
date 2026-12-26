@@ -196,7 +196,7 @@ internal fun MangaDetailCoverTheme(
                     seedColor = seedColor!!,
                     isDark = isDark,
                     isAmoled = pureColorMode,
-                    style = PaletteStyle.Expressive,
+                    style = PaletteStyle.Content,
                     specVersion = ColorSpec.SpecVersion.SPEC_2025,
                 )
             remember(generated, ambient, isDark, pureColorMode) {

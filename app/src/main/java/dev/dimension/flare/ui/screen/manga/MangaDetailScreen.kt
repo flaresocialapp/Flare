@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -146,15 +147,17 @@ internal enum class AndroidMangaTab {
     Recommendations,
 }
 
-internal fun computeAndroidMangaTopBarAlpha(
-    offset: Float,
-    maxOffset: Float,
+internal fun computeAndroidMangaHeroTopBarAlpha(
+    offsetPx: Float,
+    fadeStartPx: Float,
+    fadeEndPx: Float,
 ): Float {
-    if (!offset.isFinite() || !maxOffset.isFinite() || maxOffset == 0f) {
+    if (!offsetPx.isFinite() || !fadeStartPx.isFinite() || !fadeEndPx.isFinite() || fadeEndPx <= fadeStartPx) {
         return 0f
     }
-    val progress = offset / maxOffset
-    return if (progress <= 0f) 0f else progress.coerceAtMost(1f)
+    val scrolledPx = -offsetPx
+    if (scrolledPx <= fadeStartPx) return 0f
+    return ((scrolledPx - fadeStartPx) / (fadeEndPx - fadeStartPx)).coerceIn(0f, 1f)
 }
 
 internal fun buildAndroidMangaTabs(
@@ -359,14 +362,33 @@ internal fun MangaDetailContent(
             Box(modifier = Modifier.fillMaxSize()) {
                 FlareScaffold(
                     topBar = {
-                        val titleAlpha by remember(isWideScreen, hasLoadedDetail) {
+                        val density = LocalDensity.current
+                        val scrimFadeStartPx = with(density) { 120.dp.toPx() }
+                        val scrimFadeEndPx = with(density) { 240.dp.toPx() }
+                        val titleFadeStartPx = with(density) { 220.dp.toPx() }
+                        val titleFadeEndPx = with(density) { 320.dp.toPx() }
+                        val scrimAlpha by remember(isWideScreen, hasLoadedDetail, scrimFadeStartPx, scrimFadeEndPx) {
                             derivedStateOf {
                                 if (isWideScreen || !hasLoadedDetail) {
                                     1f
                                 } else {
-                                    computeAndroidMangaTopBarAlpha(
-                                        offset = nestedScrollState.offset,
-                                        maxOffset = nestedScrollState.maxOffset,
+                                    computeAndroidMangaHeroTopBarAlpha(
+                                        offsetPx = nestedScrollState.offset,
+                                        fadeStartPx = scrimFadeStartPx,
+                                        fadeEndPx = scrimFadeEndPx,
+                                    )
+                                }
+                            }
+                        }
+                        val titleAlpha by remember(isWideScreen, hasLoadedDetail, titleFadeStartPx, titleFadeEndPx) {
+                            derivedStateOf {
+                                if (isWideScreen || !hasLoadedDetail) {
+                                    1f
+                                } else {
+                                    computeAndroidMangaHeroTopBarAlpha(
+                                        offsetPx = nestedScrollState.offset,
+                                        fadeStartPx = titleFadeStartPx,
+                                        fadeEndPx = titleFadeEndPx,
                                     )
                                 }
                             }
@@ -382,7 +404,7 @@ internal fun MangaDetailContent(
                             Column(
                                 modifier =
                                     Modifier.graphicsLayer {
-                                        alpha = titleAlpha
+                                        alpha = scrimAlpha
                                     },
                             ) {
                                 Spacer(
@@ -424,7 +446,7 @@ internal fun MangaDetailContent(
                                     ) {
                                         val actionContainerColor =
                                             MaterialTheme.colorScheme.surfaceContainerHighest.copy(
-                                                alpha = if (isWideScreen) 1f else 0.78f + (0.22f * titleAlpha),
+                                                alpha = if (isWideScreen) 1f else 0.78f + (0.22f * scrimAlpha),
                                             )
                                         FilledTonalIconButton(
                                             enabled = loadedDetail != null && shareUrl != null,
