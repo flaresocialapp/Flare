@@ -185,6 +185,88 @@ class NostrRelayCompatibilityTest {
             }
         }
 
+    @Test
+    fun declinedAuthBeforeClosedReturnsPromptlyWithoutWaitingFifteenSeconds() =
+        runTest {
+            QuartzTestRelays(backgroundScope).use { network ->
+                network.requireAuthentication = true
+                val interactiveOnlySigner =
+                    object : NostrEventSigner {
+                        override val canSign = true
+                        override val canSignWithoutInteraction = false
+
+                        override suspend fun sign(template: NostrEventTemplate): SignedNostrEvent = error("Must not prompt")
+                    }
+                val auth = network.client.authenticateNostrRelays(backgroundScope, interactiveOnlySigner) { network.relays }
+                try {
+                    val start = testScheduler.currentTime
+                    val result = network.client.fetchNostrEventsResult(network.relays, listOf(Filter(kinds = listOf(1))))
+                    val elapsed = testScheduler.currentTime - start
+                    assertFalse(result.anyRelayServed)
+                    assertTrue(result.detail?.contains("auth-required:") == true, "Expected auth-required detail, got ${result.detail}")
+                    assertTrue(elapsed < 2_000, "Declined auth stalled fetch for $elapsed ms")
+                } finally {
+                    auth.destroy()
+                }
+            }
+        }
+
+    @Test
+    fun rejectedAuthBeforePublishAuthRequiredFailsPromptly() =
+        runTest {
+            QuartzTestRelays(backgroundScope).use { network ->
+                network.requireAuthentication = true
+                network.acceptAuthentication = false
+                val immediateSigner =
+                    object : NostrEventSigner {
+                        override val canSign = true
+                        override val canSignWithoutInteraction = true
+
+                        override suspend fun sign(template: NostrEventTemplate): SignedNostrEvent = nostrTestSigner().sign(template)
+                    }
+                val auth = network.client.authenticateNostrRelays(backgroundScope, immediateSigner) { network.relays }
+                try {
+                    val start = testScheduler.currentTime
+                    assertFailsWith<IllegalStateException> {
+                        network.client.publishNostrEvent(nostrTestEvent(), network.relays)
+                    }
+                    val elapsed = testScheduler.currentTime - start
+                    assertTrue(elapsed < 2_000, "Rejected auth stalled publish for $elapsed ms")
+                } finally {
+                    auth.destroy()
+                }
+            }
+        }
+
+    @Test
+    fun declinedAuthOnAlreadyConnectedRelayFailsPromptlyOnSecondPublish() =
+        runTest {
+            QuartzTestRelays(backgroundScope).use { network ->
+                network.requireAuthentication = true
+                val interactiveOnlySigner =
+                    object : NostrEventSigner {
+                        override val canSign = true
+                        override val canSignWithoutInteraction = false
+
+                        override suspend fun sign(template: NostrEventTemplate): SignedNostrEvent = error("Must not prompt")
+                    }
+                val auth = network.client.authenticateNostrRelays(backgroundScope, interactiveOnlySigner) { network.relays }
+                try {
+                    assertFailsWith<IllegalStateException> {
+                        network.client.publishNostrEvent(nostrTestEvent("first"), network.relays)
+                    }
+                    val start = testScheduler.currentTime
+                    assertFailsWith<IllegalStateException> {
+                        network.client.publishNostrEvent(nostrTestEvent("second"), network.relays)
+                    }
+                    val elapsed = testScheduler.currentTime - start
+                    assertTrue(elapsed < 2_000, "Second publish after declined auth stalled for $elapsed ms")
+                } finally {
+                    auth.destroy()
+                }
+            }
+        }
+
     private fun delayedSigner() =
         object : NostrEventSigner {
             override val canSign = true

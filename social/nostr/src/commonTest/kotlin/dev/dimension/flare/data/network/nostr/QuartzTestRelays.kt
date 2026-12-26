@@ -38,6 +38,7 @@ internal class QuartzTestRelays(
     val acceptedPublications = mutableListOf<Pair<QuartzNormalizedRelayUrl, SignedNostrEvent>>()
     var endStoredEvents = true
     var silentRelays = emptySet<QuartzNormalizedRelayUrl>()
+    var silentOkRelays = emptySet<QuartzNormalizedRelayUrl>()
     var acceptedRelays = relays
     var requireAuthentication = false
     var acceptAuthentication = true
@@ -130,7 +131,9 @@ internal class QuartzTestRelays(
                         val accepted = !needsAuth && url in acceptedRelays
                         val message = if (needsAuth) "auth-required: authenticate first" else "test relay"
                         if (accepted) acceptedPublications += url to event
-                        out.onMessage("[\"OK\",\"${event.id}\",$accepted,\"$message\"]")
+                        if (url !in silentOkRelays) {
+                            out.onMessage("[\"OK\",\"${event.id}\",$accepted,\"$message\"]")
+                        }
                         if (accepted) onPublished(event)
                     }
 

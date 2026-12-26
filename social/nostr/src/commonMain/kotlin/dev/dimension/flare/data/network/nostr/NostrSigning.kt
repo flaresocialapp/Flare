@@ -21,6 +21,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -407,8 +408,24 @@ internal class NostrBunkerSession(
                     tags = arrayOf(arrayOf("p", active.remotePubkey)),
                     content = encrypted,
                 )
-            client.publishAndCollect(event, active.relays)
-            val response = deferred.await()
+            val response =
+                coroutineScope {
+                    val publishJob =
+                        launch {
+                            val results = client.publishAndCollect(event, active.relays)
+                            if (results.values.none { it.accepted } && !deferred.isCompleted) {
+                                val detail = results.entries.joinToString { (relay, result) -> "${relay.url}: ${result.message}" }
+                                deferred.completeExceptionally(
+                                    IllegalStateException("Failed to publish bunker request to any relay: $detail"),
+                                )
+                            }
+                        }
+                    try {
+                        deferred.await()
+                    } finally {
+                        publishJob.cancel()
+                    }
+                }
             val error = response["error"]
             if (error != null && error != JsonNull && error.jsonPrimitive.content.isNotEmpty()) {
                 throw SignerExceptions.ManuallyUnauthorizedException(error.jsonPrimitive.content)

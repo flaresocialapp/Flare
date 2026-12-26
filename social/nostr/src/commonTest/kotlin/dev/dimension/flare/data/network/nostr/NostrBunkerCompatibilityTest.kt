@@ -125,4 +125,74 @@ class NostrBunkerCompatibilityTest {
                 assertEquals(0, network.client.registrySizes().liveRequests)
             }
         }
+
+    @Test
+    fun multiRelayBunkerResolvesPromptlyWhenOneRelayNeverSendsOk() =
+        runTest {
+            QuartzTestRelays(backgroundScope).use { network ->
+                val user = nostrTestSigner()
+                val bunker = nostrTestSigner(1)
+                val twoRelays = network.relays.take(2)
+                network.silentOkRelays = setOf(twoRelays.last())
+                network.onPublished = { event ->
+                    val request = JSON.parseToJsonElement(bunker.decrypt(event.content, event.pubKey)).jsonObject
+                    val unsigned =
+                        request
+                            .getValue("params")
+                            .jsonArray[0]
+                            .jsonPrimitive.content
+                    network.deliver(
+                        rustBunkerResponse(
+                            request.getValue("id").jsonPrimitive.content,
+                            user.sign(parseUnsignedTemplateJson(unsigned)).toWireJson(),
+                            event.pubKey,
+                            bunker,
+                        ),
+                    )
+                }
+                val credential =
+                    NostrSignerCredential.Bunker(
+                        buildBunkerUri(bunker.pubKey, twoRelays, null),
+                        user.pubKey,
+                        secret = "2".repeat(64),
+                    )
+                val start = testScheduler.currentTime
+                val signed =
+                    NostrBunkerSession(credential, suppliedClient = network.client).use {
+                        it.sign(NostrEventTemplate(1700000000, 1, emptyArray(), "multi-relay probe"))
+                    }
+                val elapsed = testScheduler.currentTime - start
+                assertEquals(user.pubKey, signed.pubKey)
+                assertTrue(elapsed < 2_000, "Bunker RPC stalled for $elapsed ms waiting for silent relay OK")
+                assertEquals(0, network.client.registrySizes().liveRequests)
+            }
+        }
+
+    @Test
+    fun multiRelayBunkerFailsPromptlyWhenAllRelaysRejectPublish() =
+        runTest {
+            QuartzTestRelays(backgroundScope).use { network ->
+                val user = nostrTestSigner()
+                val bunker = nostrTestSigner(1)
+                val twoRelays = network.relays.take(2)
+                network.acceptedRelays = emptySet()
+                val credential =
+                    NostrSignerCredential.Bunker(
+                        buildBunkerUri(bunker.pubKey, twoRelays, null),
+                        user.pubKey,
+                        secret = "2".repeat(64),
+                    )
+                val start = testScheduler.currentTime
+                val error =
+                    NostrBunkerSession(credential, suppliedClient = network.client).use { session ->
+                        assertFailsWith<IllegalStateException> {
+                            session.sign(NostrEventTemplate(1700000000, 1, emptyArray(), "all rejected"))
+                        }
+                    }
+                val elapsed = testScheduler.currentTime - start
+                assertTrue(error.message?.contains("Failed to publish bunker request to any relay") == true)
+                assertTrue(elapsed < 2_000, "Rejected bunker publish stalled for $elapsed ms")
+                assertEquals(0, network.client.registrySizes().liveRequests)
+            }
+        }
 }

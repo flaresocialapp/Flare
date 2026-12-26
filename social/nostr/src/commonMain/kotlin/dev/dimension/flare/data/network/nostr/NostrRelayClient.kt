@@ -308,7 +308,7 @@ internal suspend fun FlareNostrClient.publishNostrEvent(
 ): String {
     require(relays.isNotEmpty()) { "No valid relay URLs available for publishing" }
     require(event.verify()) { "Cannot publish an invalid Nostr event" }
-    val authMarks = authSuccessMarks(relays)
+    val marks = authMarks(relays)
     val results = publishAndCollect(event, relays).toMutableMap()
     val retryRelays =
         coroutineScope {
@@ -320,7 +320,7 @@ internal suspend fun FlareNostrClient.publishNostrEvent(
                         relay.takeIf {
                             awaitAuthOutcome(
                                 relay = relay,
-                                previousSuccessMark = authMarks[relay] ?: 0,
+                                previousMark = marks[relay] ?: AuthMark(),
                                 settleTimeout = 15.seconds,
                             ) == RelayAuthOutcome.AUTHENTICATED
                         }

@@ -65,6 +65,11 @@ internal data class RelayPublishResult(
     val message: String,
 )
 
+internal data class AuthMark(
+    val successCount: Int = 0,
+    val failureCount: Int = 0,
+)
+
 internal enum class RelayAuthOutcome {
     AUTHENTICATED,
     FAILED,
@@ -97,11 +102,11 @@ internal interface FlareNostrClient : AutoCloseable {
         timeout: Duration = 10.seconds,
     ): Map<QuartzNormalizedRelayUrl, RelayPublishResult>
 
-    fun authSuccessMarks(relays: Set<QuartzNormalizedRelayUrl>): Map<QuartzNormalizedRelayUrl, Int>
+    fun authMarks(relays: Set<QuartzNormalizedRelayUrl>): Map<QuartzNormalizedRelayUrl, AuthMark>
 
     suspend fun awaitAuthOutcome(
         relay: QuartzNormalizedRelayUrl,
-        previousSuccessMark: Int,
+        previousMark: AuthMark,
         settleTimeout: Duration = 15.seconds,
     ): RelayAuthOutcome
 
@@ -127,10 +132,11 @@ internal class DefaultFlareNostrClient(
         val isConnecting: Boolean = false,
         val challenge: String? = null,
         val authInFlight: Boolean = false,
+        val currentChallengeFailed: Boolean = false,
         val authSuccessCount: Int = 0,
         val authFailureCount: Int = 0,
         val pendingAuthEventIds: Set<String> = emptySet(),
-        val sentSubAuthMarks: Map<String, Int> = emptyMap(),
+        val sentSubAuthMarks: Map<String, AuthMark> = emptyMap(),
         val pendingPublishes: Map<String, String> = emptyMap(),
     )
 
@@ -144,6 +150,7 @@ internal class DefaultFlareNostrClient(
         val successCount: Int = 0,
         val failureCount: Int = 0,
         val inFlight: Boolean = false,
+        val currentChallengeFailed: Boolean = false,
     )
 
     private data class ClientState(
@@ -188,7 +195,10 @@ internal class DefaultFlareNostrClient(
                     openRelays += relay to filters
                     updatedRelays[relay] =
                         relayState.copy(
-                            sentSubAuthMarks = relayState.sentSubAuthMarks + (subId to relayState.authSuccessCount),
+                            sentSubAuthMarks =
+                                relayState.sentSubAuthMarks + (
+                                    subId to AuthMark(relayState.authSuccessCount, relayState.authFailureCount)
+                                ),
                         )
                 } else if (relay !in updatedRelays) {
                     updatedRelays[relay] = relayState
@@ -249,30 +259,37 @@ internal class DefaultFlareNostrClient(
 
     override fun registrySizes(): ClientRegistrySizes = ClientRegistrySizes(liveRequests = state.value.subscriptions.size)
 
-    override fun authSuccessMarks(relays: Set<QuartzNormalizedRelayUrl>): Map<QuartzNormalizedRelayUrl, Int> {
+    override fun authMarks(relays: Set<QuartzNormalizedRelayUrl>): Map<QuartzNormalizedRelayUrl, AuthMark> {
         val relayStates = state.value.relays
-        return relays.associateWith { relayStates[it]?.authSuccessCount ?: 0 }
+        return relays.associateWith { relay ->
+            val relayState = relayStates[relay]
+            AuthMark(
+                successCount = relayState?.authSuccessCount ?: 0,
+                failureCount = relayState?.authFailureCount ?: 0,
+            )
+        }
     }
 
     override suspend fun awaitAuthOutcome(
         relay: QuartzNormalizedRelayUrl,
-        previousSuccessMark: Int,
+        previousMark: AuthMark,
         settleTimeout: Duration,
     ): RelayAuthOutcome {
-        val baselineFailure = state.value.relays[relay]?.authFailureCount ?: 0
         val outcome =
             withTimeoutOrNull(settleTimeout) {
                 state
                     .first { current ->
-                        if (current.closed) return@first true
+                        if (current.closed || current.authHandler == null) return@first true
                         val snapshot = current.authSnapshots[relay] ?: return@first false
-                        snapshot.successCount > previousSuccessMark ||
-                            snapshot.failureCount > baselineFailure
+                        snapshot.successCount > previousMark.successCount ||
+                            (
+                                !snapshot.inFlight &&
+                                    (snapshot.failureCount > previousMark.failureCount || snapshot.currentChallengeFailed)
+                            )
                     }.let { current ->
                         val snapshot = current.authSnapshots[relay]
                         when {
-                            snapshot != null && snapshot.successCount > previousSuccessMark -> RelayAuthOutcome.AUTHENTICATED
-                            snapshot != null && snapshot.failureCount > baselineFailure -> RelayAuthOutcome.FAILED
+                            snapshot != null && snapshot.successCount > previousMark.successCount -> RelayAuthOutcome.AUTHENTICATED
                             else -> RelayAuthOutcome.FAILED
                         }
                     }
@@ -440,6 +457,7 @@ internal class DefaultFlareNostrClient(
                                 isConnecting = true,
                                 challenge = null,
                                 authInFlight = false,
+                                currentChallengeFailed = false,
                                 pendingAuthEventIds = emptySet(),
                             )
                     ),
@@ -469,9 +487,18 @@ internal class DefaultFlareNostrClient(
                     successCount = relayState.authSuccessCount,
                     failureCount = relayState.authFailureCount,
                     inFlight = true,
+                    currentChallengeFailed = false,
                 )
             current.copy(
-                relays = current.relays + (relay to relayState.copy(challenge = challenge, authInFlight = true)),
+                relays =
+                    current.relays + (
+                        relay to
+                            relayState.copy(
+                                challenge = challenge,
+                                authInFlight = true,
+                                currentChallengeFailed = false,
+                            )
+                    ),
                 authSnapshots = current.authSnapshots + (relay to snapshot),
             )
         }
@@ -539,6 +566,7 @@ internal class DefaultFlareNostrClient(
                         relay to
                             relayState.copy(
                                 authInFlight = false,
+                                currentChallengeFailed = true,
                                 authFailureCount = nextFailures,
                                 pendingAuthEventIds = nextIds,
                             )
@@ -550,6 +578,7 @@ internal class DefaultFlareNostrClient(
                                 successCount = relayState.authSuccessCount,
                                 failureCount = nextFailures,
                                 inFlight = false,
+                                currentChallengeFailed = true,
                             )
                     ),
             )
@@ -559,7 +588,7 @@ internal class DefaultFlareNostrClient(
     private fun scheduleSubscriptionRetryAfterAuth(
         relay: QuartzNormalizedRelayUrl,
         subId: String,
-        sentAuthMark: Int,
+        sentAuthMark: AuthMark,
         closedMessage: String,
     ) {
         val job =
@@ -582,7 +611,10 @@ internal class DefaultFlareNostrClient(
                                 latest.relays + (
                                     relay to
                                         latestRelay.copy(
-                                            sentSubAuthMarks = latestRelay.sentSubAuthMarks + (subId to latestRelay.authSuccessCount),
+                                            sentSubAuthMarks =
+                                                latestRelay.sentSubAuthMarks + (
+                                                    subId to AuthMark(latestRelay.authSuccessCount, latestRelay.authFailureCount)
+                                                ),
                                         )
                                 ),
                         )
@@ -623,7 +655,7 @@ internal class DefaultFlareNostrClient(
                 val updatedMarks = relayState.sentSubAuthMarks.toMutableMap()
                 current.subscriptions.values.forEach { entry ->
                     val filters = entry.filtersByRelay[relay] ?: return@forEach
-                    updatedMarks[entry.subId] = relayState.authSuccessCount
+                    updatedMarks[entry.subId] = AuthMark(relayState.authSuccessCount, relayState.authFailureCount)
                     reqFrames += encodeReqMessage(entry.subId, filters)
                 }
                 publishFrames += relayState.pendingPublishes.values
@@ -668,7 +700,7 @@ internal class DefaultFlareNostrClient(
                 is RelayMessage.ClosedMessage -> {
                     val entry = current.subscriptions[message.subId] ?: return
                     if (relay !in entry.filtersByRelay) return
-                    val sentMark = relayState.sentSubAuthMarks[message.subId] ?: 0
+                    val sentMark = relayState.sentSubAuthMarks[message.subId] ?: AuthMark()
                     val prefix = NostrMessagePrefix.parse(message.message)
                     val canRetryAuth = prefix == NostrMessagePrefix.AUTH_REQUIRED && current.authHandler != null
                     if (canRetryAuth) {
@@ -711,6 +743,7 @@ internal class DefaultFlareNostrClient(
                             successCount = nextSuccess,
                             failureCount = nextFailure,
                             inFlight = false,
+                            currentChallengeFailed = !message.accepted,
                         )
                     return@update current.copy(
                         relays =
@@ -718,6 +751,7 @@ internal class DefaultFlareNostrClient(
                                 relay to
                                     relayState.copy(
                                         authInFlight = false,
+                                        currentChallengeFailed = !message.accepted,
                                         authSuccessCount = nextSuccess,
                                         authFailureCount = nextFailure,
                                         pendingAuthEventIds = nextIds,
@@ -771,6 +805,7 @@ internal class DefaultFlareNostrClient(
                                     isConnecting = false,
                                     challenge = null,
                                     authInFlight = false,
+                                    currentChallengeFailed = false,
                                     authFailureCount = nextFailures,
                                     pendingAuthEventIds = emptySet(),
                                     pendingPublishes = emptyMap(),
@@ -784,6 +819,7 @@ internal class DefaultFlareNostrClient(
                                         successCount = relayState.authSuccessCount,
                                         failureCount = nextFailures,
                                         inFlight = false,
+                                        currentChallengeFailed = false,
                                     )
                             )
                         } else {
