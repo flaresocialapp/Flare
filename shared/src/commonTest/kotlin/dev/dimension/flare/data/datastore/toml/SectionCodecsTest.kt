@@ -1,9 +1,9 @@
 package dev.dimension.flare.data.datastore.toml
 
 import dev.dimension.flare.data.database.app.model.SubscriptionType
-import dev.dimension.flare.data.datastore.model.AppSettings
 import dev.dimension.flare.data.datasource.microblog.PostActionFamily
 import dev.dimension.flare.data.datasource.microblog.PostActionLayoutConfig
+import dev.dimension.flare.data.datastore.model.AppSettings
 import dev.dimension.flare.data.model.AllRssTimelineTabItem
 import dev.dimension.flare.data.model.IconType
 import dev.dimension.flare.data.model.ListTimelineTabItem

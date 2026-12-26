@@ -62,11 +62,8 @@ internal class SectionDataStore<T>(
                 val current = codec.decode(existing)
                 val updated = transform(current)
                 val merged = codec.encodeAndMerge(existing, updated)
-                if (updated == current && existing == merged) {
-                    doc
-                } else {
-                    TomlDocument(JsonObject(doc.root + (codec.sectionKey to merged)))
-                }
+                val nextRoot = if (merged.isEmpty()) doc.root - codec.sectionKey else doc.root + (codec.sectionKey to merged)
+                if (updated == current && nextRoot == doc.root) doc else TomlDocument(JsonObject(nextRoot))
             }
         return codec.decode(updatedDoc.root[codec.sectionKey])
     }

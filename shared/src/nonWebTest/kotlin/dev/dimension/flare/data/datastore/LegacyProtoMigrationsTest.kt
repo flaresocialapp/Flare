@@ -13,6 +13,7 @@ import dev.dimension.flare.data.datastore.model.HomeTimelinePosition
 import dev.dimension.flare.data.datastore.model.HomeTimelinePreferences
 import dev.dimension.flare.data.datastore.model.PlatformOAuthPendingData
 import dev.dimension.flare.data.datastore.model.TimelineAutoRefreshInterval
+import dev.dimension.flare.data.datastore.toml.AppSettingsSectionCodec
 import dev.dimension.flare.data.datastore.toml.AppearanceSectionCodec
 import dev.dimension.flare.data.datastore.toml.ProxySettingsSectionCodec
 import dev.dimension.flare.data.datastore.toml.StandardSectionCodec
@@ -70,6 +71,7 @@ import okio.Path
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
@@ -83,7 +85,6 @@ class LegacyProtoMigrationsTest {
     private lateinit var storeScope: CoroutineScope
 
     private val accountKey = MicroBlogKey(id = "alice", host = "example.social")
-    private val appCodec = StandardSectionCodec("app", AppSettings.serializer()) { AppSettings() }
     private val homeTimelineCodec =
         StandardSectionCodec("home_timeline", HomeTimelinePreferences.serializer()) {
             HomeTimelinePreferences()
@@ -187,7 +188,7 @@ class LegacyProtoMigrationsTest {
                 )
             val doc = documentStore.data.first()
 
-            assertEquals(appSettings, SectionDataStore(documentStore, appCodec).data.first())
+            assertEquals(appSettings, SectionDataStore(documentStore, AppSettingsSectionCodec).data.first())
             assertEquals(
                 appearancePatch,
                 SectionDataStore(documentStore, AppearanceSectionCodec)
@@ -440,7 +441,8 @@ class LegacyProtoMigrationsTest {
                     global = ProxyPolicy(mode = ProxyMode.PROXY, proxyId = "p-ok"),
                 )
 
-            seedPb("app_settings.pb", byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x7F.toByte(), 0x01.toByte()))
+            val corruptBytes = byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x7F.toByte(), 0x01.toByte())
+            seedPb("app_settings.pb", corruptBytes)
             seedPb("appearance_bag.pb", ProtoBuf.encodeToByteArray(appearanceBag))
             seedPb("proxy_settings.pb", ProtoBuf.encodeToByteArray(proxySettings))
 
@@ -450,7 +452,7 @@ class LegacyProtoMigrationsTest {
                     migrations = listOf(SettingsLegacyMigration(bridge)),
                 )
 
-            assertEquals(AppSettings(), SectionDataStore(documentStore, appCodec).data.first())
+            assertEquals(AppSettings(), SectionDataStore(documentStore, AppSettingsSectionCodec).data.first())
             assertEquals(
                 Theme.DARK,
                 SectionDataStore(documentStore, AppearanceSectionCodec)
@@ -461,6 +463,8 @@ class LegacyProtoMigrationsTest {
             assertEquals(proxySettings, SectionDataStore(documentStore, ProxySettingsSectionCodec).data.first())
 
             assertFalse(bridge.exists("app_settings.pb"))
+            assertTrue(bridge.exists("app_settings.pb.corrupt"))
+            assertContentEquals(corruptBytes, bridge.readBytes("app_settings.pb.corrupt"))
             assertFalse(bridge.exists("appearance_bag.pb"))
             assertFalse(bridge.exists("proxy_settings.pb"))
         }
@@ -486,39 +490,45 @@ class LegacyProtoMigrationsTest {
             seedPb("tab_settings_v2.pb", ProtoBuf.encodeToByteArray(TabSettingsV2(homeSlots = listOf(pluginSlot))))
 
             val scope1 = CoroutineScope(PlatformDispatchers.IO + SupervisorJob())
-            val store1 =
-                createDocumentStore(
-                    fileName = "settings.toml",
-                    migrations = listOf(SettingsLegacyMigration(bridge)),
-                    scope = scope1,
+            try {
+                val store1 =
+                    createDocumentStore(
+                        fileName = "settings.toml",
+                        migrations = listOf(SettingsLegacyMigration(bridge)),
+                        scope = scope1,
+                    )
+                assertEquals(
+                    listOf(pluginSlot),
+                    SectionDataStore(store1, TabSettingsSectionCodec)
+                        .data
+                        .first()
+                        .homeSlots,
                 )
-            assertEquals(
-                listOf(pluginSlot),
-                SectionDataStore(store1, TabSettingsSectionCodec)
-                    .data
-                    .first()
-                    .homeSlots,
-            )
-            scope1.coroutineContext.job.cancelAndJoin()
+            } finally {
+                scope1.coroutineContext.job.cancelAndJoin()
+            }
 
             val scope2 = CoroutineScope(PlatformDispatchers.IO + SupervisorJob())
-            val store2 =
-                createDocumentStore(
-                    fileName = "settings.toml",
-                    migrations = listOf(SettingsLegacyMigration(bridge)),
-                    scope = scope2,
-                )
-            val reloadedSlot =
-                SectionDataStore(store2, TabSettingsSectionCodec)
-                    .data
-                    .first()
-                    .homeSlots
-                    .single()
-            assertEquals(pluginSlot, reloadedSlot)
-            val source = assertIs<TimelineSlotContent.Source>(reloadedSlot.content).source
-            assertEquals("plugin:missing:feed", source.specId)
-            assertEquals("0a0568656c6c6f", source.data)
-            scope2.coroutineContext.job.cancelAndJoin()
+            try {
+                val store2 =
+                    createDocumentStore(
+                        fileName = "settings.toml",
+                        migrations = listOf(SettingsLegacyMigration(bridge)),
+                        scope = scope2,
+                    )
+                val reloadedSlot =
+                    SectionDataStore(store2, TabSettingsSectionCodec)
+                        .data
+                        .first()
+                        .homeSlots
+                        .single()
+                assertEquals(pluginSlot, reloadedSlot)
+                val source = assertIs<TimelineSlotContent.Source>(reloadedSlot.content).source
+                assertEquals("plugin:missing:feed", source.specId)
+                assertEquals("0a0568656c6c6f", source.data)
+            } finally {
+                scope2.coroutineContext.job.cancelAndJoin()
+            }
 
             assertFalse(bridge.exists("tab_settings_v2.pb"))
         }
@@ -652,7 +662,7 @@ class LegacyProtoMigrationsTest {
             assertFalse("translation" in aiConfigObj)
             assertFalse("preTranslation" in aiConfigObj)
             assertTrue(
-                SectionDataStore(documentStore, appCodec)
+                SectionDataStore(documentStore, AppSettingsSectionCodec)
                     .data
                     .first()
                     .aiConfig

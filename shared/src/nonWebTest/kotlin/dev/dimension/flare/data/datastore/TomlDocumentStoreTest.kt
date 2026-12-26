@@ -96,32 +96,41 @@ class TomlDocumentStoreTest {
             fileStorage.write(settingsPath, firstMalformed.encodeToByteArray())
 
             val scope1 = CoroutineScope(PlatformDispatchers.IO + SupervisorJob())
-            val store1 = createDocumentStore(fileName, bridge, scope1)
-            assertEquals(TomlDocument(), store1.data.first())
-            assertTrue(fileStorage.exists(corruptPath))
-            assertEquals(firstMalformed, fileStorage.read(corruptPath).decodeToString())
-            scope1.coroutineContext.job.cancelAndJoin()
+            try {
+                val store1 = createDocumentStore(fileName, bridge, scope1)
+                assertEquals(TomlDocument(), store1.data.first())
+                assertTrue(fileStorage.exists(corruptPath))
+                assertEquals(firstMalformed, fileStorage.read(corruptPath).decodeToString())
+            } finally {
+                scope1.coroutineContext.job.cancelAndJoin()
+            }
 
             val secondMalformed = "second = [1, 2"
             fileStorage.write(settingsPath, secondMalformed.encodeToByteArray())
 
             val scope2 = CoroutineScope(PlatformDispatchers.IO + SupervisorJob())
-            val store2 = createDocumentStore(fileName, bridge, scope2)
-            assertEquals(TomlDocument(), store2.data.first())
-            assertTrue(fileStorage.exists(corruptPath))
-            assertEquals(secondMalformed, fileStorage.read(corruptPath).decodeToString())
-            assertEquals(1, fileStorage.list(root).count { it.name.endsWith(".corrupt") })
+            try {
+                val store2 = createDocumentStore(fileName, bridge, scope2)
+                assertEquals(TomlDocument(), store2.data.first())
+                assertTrue(fileStorage.exists(corruptPath))
+                assertEquals(secondMalformed, fileStorage.read(corruptPath).decodeToString())
+                assertEquals(1, fileStorage.list(root).count { it.name.endsWith(".corrupt") })
 
-            val appStore = SectionDataStore(store2, appSectionCodec())
-            appStore.updateData { it.copy(language = "ja") }
-            assertEquals("ja", appStore.data.first().language)
-            scope2.coroutineContext.job.cancelAndJoin()
+                val appStore = SectionDataStore(store2, appSectionCodec())
+                appStore.updateData { it.copy(language = "ja") }
+                assertEquals("ja", appStore.data.first().language)
+            } finally {
+                scope2.coroutineContext.job.cancelAndJoin()
+            }
 
             val scope3 = CoroutineScope(PlatformDispatchers.IO + SupervisorJob())
-            val store3 = createDocumentStore(fileName, bridge, scope3)
-            val reloadedAppStore = SectionDataStore(store3, appSectionCodec())
-            assertEquals("ja", reloadedAppStore.data.first().language)
-            scope3.coroutineContext.job.cancelAndJoin()
+            try {
+                val store3 = createDocumentStore(fileName, bridge, scope3)
+                val reloadedAppStore = SectionDataStore(store3, appSectionCodec())
+                assertEquals("ja", reloadedAppStore.data.first().language)
+            } finally {
+                scope3.coroutineContext.job.cancelAndJoin()
+            }
         }
 
     @Test
@@ -224,6 +233,68 @@ class TomlDocumentStoreTest {
             assertEquals(AppSettings(language = "en"), returned)
             assertEquals(docBefore, documentStore.data.first())
             assertEquals(writesBefore, countingSerializer.writeCount)
+        }
+
+    @Test
+    fun noopUpdateOnMissingSectionDoesNotWriteEmptySectionTable() =
+        runTest {
+            val countingSerializer = CountingTomlDocumentSerializer(TomlDocumentSerializer())
+            val documentStore =
+                DataStoreFactory.create(
+                    storage = createDataStoreStorage("missing-noop.toml", countingSerializer, fileStorage),
+                    scope = storeScope,
+                )
+            val appStore = SectionDataStore(documentStore, appSectionCodec())
+
+            val returned = appStore.updateData { it }
+
+            assertEquals(AppSettings(), returned)
+            assertFalse("app" in documentStore.data.first().root)
+            assertEquals(0, countingSerializer.writeCount)
+        }
+
+    @Test
+    fun clearingSectionRemovesEmptySectionKeyAndHealsCorruptEntry() =
+        runTest {
+            val fileName = "clear-section.toml"
+            val countingSerializer = CountingTomlDocumentSerializer(TomlDocumentSerializer())
+            val documentStore =
+                DataStoreFactory.create(
+                    storage = createDataStoreStorage(fileName, countingSerializer, fileStorage),
+                    scope = storeScope,
+                )
+            val appStore = SectionDataStore(documentStore, appSectionCodec())
+
+            appStore.updateData { it.copy(language = "ja") }
+            assertTrue("app" in documentStore.data.first().root)
+
+            val cleared = appStore.updateData { AppSettings() }
+            assertEquals(AppSettings(), cleared)
+            assertFalse("app" in documentStore.data.first().root)
+            val clearedRaw = fileStorage.read(fileStorage.dataStoreFile(fileName)).decodeToString()
+            assertFalse(clearedRaw.contains("[app]"))
+
+            val healFileName = "heal-section.toml"
+            fileStorage.write(
+                fileStorage.dataStoreFile(healFileName),
+                "[app]\nvideoPlaybackSpeed = \"broken\"\n".encodeToByteArray(),
+            )
+            val healSerializer = CountingTomlDocumentSerializer(TomlDocumentSerializer())
+            val healStore =
+                DataStoreFactory.create(
+                    storage = createDataStoreStorage(healFileName, healSerializer, fileStorage),
+                    scope = storeScope,
+                )
+            val healAppStore = SectionDataStore(healStore, appSectionCodec())
+            assertTrue("app" in healStore.data.first().root)
+            val writesBeforeHeal = healSerializer.writeCount
+
+            val healed = healAppStore.updateData { it }
+            assertEquals(AppSettings(), healed)
+            assertFalse("app" in healStore.data.first().root)
+            assertEquals(writesBeforeHeal + 1, healSerializer.writeCount)
+            val healedRaw = fileStorage.read(fileStorage.dataStoreFile(healFileName)).decodeToString()
+            assertFalse(healedRaw.contains("[app]"))
         }
 
     @Test

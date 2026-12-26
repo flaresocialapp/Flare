@@ -19,6 +19,7 @@ import dev.dimension.flare.data.model.appearance.toBag
 import dev.dimension.flare.data.model.appearance.toPatch
 import dev.dimension.flare.data.model.tab.TabSettingsV2
 import dev.dimension.flare.data.model.tab.toTabSettingsV2
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.json.JsonElement
@@ -30,7 +31,6 @@ import kotlinx.serialization.protobuf.ProtoBuf
 private const val SCHEMA_VERSION_KEY = "schema_version"
 private const val DEFAULT_SCHEMA_VERSION = 1L
 
-@OptIn(ExperimentalSerializationApi::class)
 internal class SettingsLegacyMigration(
     private val bridge: LegacyDataStoreBridge,
 ) : DataMigration<TomlDocument> {
@@ -72,7 +72,12 @@ internal class SettingsLegacyMigration(
 
     override suspend fun cleanUp() {
         for (file in WATCHED_FILES) {
-            runCatching { bridge.delete(file) }
+            try {
+                bridge.delete(file)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -98,7 +103,6 @@ internal class SettingsLegacyMigration(
     }
 }
 
-@OptIn(ExperimentalSerializationApi::class)
 internal class StateLegacyMigration(
     private val bridge: LegacyDataStoreBridge,
 ) : DataMigration<TomlDocument> {
@@ -140,7 +144,12 @@ internal class StateLegacyMigration(
 
     override suspend fun cleanUp() {
         for (file in WATCHED_FILES) {
-            runCatching { bridge.delete(file) }
+            try {
+                bridge.delete(file)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -210,5 +219,13 @@ private suspend inline fun <reified T> decodeLegacy(
     fileName: String,
 ): T? {
     val bytes = bridge.readBytes(fileName)?.takeIf { it.isNotEmpty() } ?: return null
-    return runCatching { ProtoBuf.decodeFromByteArray<T>(bytes) }.getOrNull()
+    return try {
+        ProtoBuf.decodeFromByteArray<T>(bytes)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (error: Exception) {
+        error.printStackTrace()
+        bridge.backupCorrupt(fileName)
+        null
+    }
 }

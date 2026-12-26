@@ -261,6 +261,22 @@ class TomlCodecTest {
     }
 
     @Test
+    fun parsesNonFiniteFloatsAsStringsAndRoundTripsSymmetrically() {
+        val decoded = codec.parse("schema_version = 1\na = nan\nb = inf\nc = -inf\n")
+
+        assertEquals(JsonPrimitive("nan"), decoded.getValue("a"))
+        assertTrue(decoded.getValue("a").jsonPrimitive.isString)
+        assertEquals(JsonPrimitive("inf"), decoded.getValue("b"))
+        assertTrue(decoded.getValue("b").jsonPrimitive.isString)
+        assertEquals(JsonPrimitive("-inf"), decoded.getValue("c"))
+        assertTrue(decoded.getValue("c").jsonPrimitive.isString)
+
+        val reencoded = codec.encode(decoded)
+        val roundTripped = codec.parse(reencoded)
+        assertEquals(decoded, roundTripped)
+    }
+
+    @Test
     fun throwsTomlParseExceptionOnMalformedSyntax() {
         assertFailsWith<TomlParseException> { codec.parse("[unclosed") }
         assertFailsWith<TomlParseException> { codec.parse("key = \"unterminated") }

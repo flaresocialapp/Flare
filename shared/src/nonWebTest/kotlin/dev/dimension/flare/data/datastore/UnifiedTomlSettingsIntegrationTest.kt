@@ -454,6 +454,12 @@ class UnifiedTomlSettingsIntegrationTest : RobolectricTest() {
                 val restartOAuthRepo = PlatformOAuthPendingRepository(restartAppData)
 
                 assertEquals(AppSettings(), restartSettingsRepo.appSettings.first())
+                assertEquals(
+                    AppearancePatch.EMPTY,
+                    restartSettingsRepo.appearanceBag
+                        .first()
+                        .toPatch(),
+                )
                 assertEquals(ProxySettings(), restartProxyRepo.settings.first())
                 assertEquals(TabSettingsV2(), restartSettingsRepo.tabSettingsV2.first())
 
@@ -488,15 +494,15 @@ class UnifiedTomlSettingsIntegrationTest : RobolectricTest() {
     fun exportAndImportRoundTripWithLegacyAndNewJsonFormats() =
         runTest {
             val env = createEnvironment()
-            startKoin {
-                modules(
-                    module {
-                        testSingle { env.settingsRepository }
-                    },
-                )
-            }
 
             try {
+                startKoin {
+                    modules(
+                        module {
+                            testSingle { env.settingsRepository }
+                        },
+                    )
+                }
                 val originalAppSettings = sampleAppSettings()
                 val originalAppearance = sampleAppearancePatch()
                 val originalTabs = sampleTabSettings()
@@ -667,6 +673,7 @@ class UnifiedTomlSettingsIntegrationTest : RobolectricTest() {
                 val rawSettingsAfterLegacyImport = env.readText("settings.toml")
                 assertFalse(rawSettingsAfterLegacyImport.contains("translation ="))
                 assertFalse(rawSettingsAfterLegacyImport.contains("preTranslation ="))
+                assertFalse(rawSettingsAfterLegacyImport.contains(AiPromptDefaults.TRANSLATE_PROMPT))
                 val parsedAfterLegacyImport = DefaultTomlCodec.parse(rawSettingsAfterLegacyImport)
                 assertEquals(
                     JsonPrimitive("LIGHT"),
@@ -703,6 +710,13 @@ class UnifiedTomlSettingsIntegrationTest : RobolectricTest() {
                         ?.get("aiConfig")
                         ?.jsonObject
                         ?.get("translation"),
+                )
+                assertNull(
+                    parsedAfterLegacyImport["app"]
+                        ?.jsonObject
+                        ?.get("aiConfig")
+                        ?.jsonObject
+                        ?.get("preTranslation"),
                 )
             } finally {
                 stopKoin()

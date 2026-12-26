@@ -46,13 +46,11 @@ internal object DefaultTomlCodec : TomlCodec {
         if (withoutBom.isBlankOrCommentOnly()) {
             return JsonObject(emptyMap())
         }
-        val table =
-            try {
-                toml.parseToTomlTable(withoutBom)
-            } catch (e: Exception) {
-                throw TomlParseException(e.message ?: "Failed to parse TOML", e)
-            }
-        return table.toJsonObject()
+        return try {
+            toml.parseToTomlTable(withoutBom).toJsonObject()
+        } catch (e: Exception) {
+            throw TomlParseException(e.message ?: "Failed to parse TOML", e)
+        }
     }
 
     override fun encode(root: JsonObject): String {
@@ -66,8 +64,7 @@ internal object DefaultTomlCodec : TomlCodec {
             trimmed.isEmpty() || trimmed.startsWith('#')
         }
 
-    private fun TomlTable.toJsonObject(): JsonObject =
-        JsonObject(mapValues { (_, value) -> value.toJsonElement() })
+    private fun TomlTable.toJsonObject(): JsonObject = JsonObject(mapValues { (_, value) -> value.toJsonElement() })
 
     private fun TomlElement.toJsonElement(): JsonElement =
         when (this) {
@@ -91,9 +88,13 @@ internal object DefaultTomlCodec : TomlCodec {
     private fun TomlLiteral.toJsonPrimitive(): JsonPrimitive =
         when (type) {
             TomlLiteral.Type.String -> JsonPrimitive(content)
+
             TomlLiteral.Type.Boolean -> JsonPrimitive(toBoolean())
+
             TomlLiteral.Type.Integer -> toLongOrNull()?.let(::JsonPrimitive) ?: JsonPrimitive(content)
-            TomlLiteral.Type.Float -> toDoubleOrNull()?.let(::JsonPrimitive) ?: JsonPrimitive(content)
+
+            TomlLiteral.Type.Float -> toDoubleOrNull()?.takeIf(Double::isFinite)?.let(::JsonPrimitive) ?: JsonPrimitive(content)
+
             TomlLiteral.Type.LocalDateTime,
             TomlLiteral.Type.OffsetDateTime,
             TomlLiteral.Type.LocalDate,
