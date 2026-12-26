@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -57,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -127,6 +129,24 @@ internal fun formatChapterProgressFraction(
     if (lastPageIndex <= 0 || pageCount <= 0) return null
     return ((lastPageIndex + 1).toFloat() / pageCount.toFloat()).coerceIn(0f, 1f)
 }
+
+internal fun formatChapterDisplayPage(
+    lastPageIndex: Int,
+    pageCount: Int,
+): Int? {
+    if (lastPageIndex <= 0 || pageCount <= 0) return null
+    return (lastPageIndex + 1).coerceIn(1, pageCount)
+}
+
+internal fun resolveChapterProgressTrackColor(
+    isCurrent: Boolean,
+    colorScheme: ColorScheme,
+): Color =
+    if (isCurrent) {
+        colorScheme.onSecondaryContainer.copy(alpha = 0.18f)
+    } else {
+        colorScheme.onSurface.copy(alpha = 0.14f)
+    }
 
 internal fun usesAndroidWideChapterGrid(paneWidth: Dp): Boolean = paneWidth >= WideChapterGridMinPaneWidth
 
@@ -912,6 +932,12 @@ private fun MangaChapterSupportingContent(
         }
 
         if (progressFraction != null) {
+            val displayPage = formatChapterDisplayPage(item.lastPageIndex, item.pageCount)
+            val trackColor =
+                resolveChapterProgressTrackColor(
+                    isCurrent = item.isCurrent,
+                    colorScheme = MaterialTheme.colorScheme,
+                )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -921,14 +947,14 @@ private fun MangaChapterSupportingContent(
                     LinearWavyProgressIndicator(
                         progress = { progressFraction },
                         color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.18f),
+                        trackColor = trackColor,
                         modifier = Modifier.weight(1f),
                     )
                 } else {
                     LinearProgressIndicator(
                         progress = { progressFraction },
                         color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        trackColor = trackColor,
                         modifier =
                             Modifier
                                 .weight(1f)
@@ -936,12 +962,14 @@ private fun MangaChapterSupportingContent(
                                 .clip(CircleShape),
                     )
                 }
-                Text(
-                    text = stringResource(R.string.manga_detail_page_progress, item.lastPageIndex + 1, item.pageCount),
-                    style = MaterialTheme.typography.labelSmallEmphasized,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                )
+                if (displayPage != null) {
+                    Text(
+                        text = stringResource(R.string.manga_detail_page_progress, displayPage, item.pageCount),
+                        style = MaterialTheme.typography.labelSmallEmphasized,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

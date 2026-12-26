@@ -75,6 +75,7 @@ import dev.dimension.flare.ui.component.NavigationSuiteScaffold2
 import dev.dimension.flare.ui.component.RichText
 import dev.dimension.flare.ui.component.TabIcon
 import dev.dimension.flare.ui.component.TopLevelBackStack
+import dev.dimension.flare.ui.component.platform.isBigScreen
 import dev.dimension.flare.ui.component.rememberDisplayCornerRadii
 import dev.dimension.flare.ui.model.asText
 import dev.dimension.flare.ui.model.asType
@@ -93,6 +94,7 @@ import dev.dimension.flare.ui.presenter.invoke
 import dev.dimension.flare.ui.presenter.settings.AiAgentEnabledPresenter
 import dev.dimension.flare.ui.route.Route
 import dev.dimension.flare.ui.route.Router
+import dev.dimension.flare.ui.screen.manga.computePodcastBottomClearanceForRoute
 import dev.dimension.flare.ui.screen.manga.shouldHideGlobalBottomBarForRoute
 import dev.dimension.flare.ui.screen.serviceselect.LocalAndroidChallengeReloginHandler
 import dev.dimension.flare.ui.screen.splash.SplashScreen
@@ -173,6 +175,11 @@ internal fun HomeScreen(afterInit: () -> Unit) {
             val isOpeningComposeFromHome =
                 currentBackStackKey == Route.Compose.New && underlyingBackStackKey is Route.Home
             val hideGlobalBottomBar = shouldHideGlobalBottomBarForRoute(currentBackStackKey)
+            val podcastBottomClearance =
+                computePodcastBottomClearanceForRoute(
+                    route = currentBackStackKey,
+                    isBigScreen = isBigScreen(),
+                )
             val showPhoneFab =
                 state.canComposeState.takeSuccess() == true &&
                     (currentBackStackKey is Route.Home || isOpeningComposeFromHome) &&
@@ -197,7 +204,7 @@ internal fun HomeScreen(afterInit: () -> Unit) {
                         modifier = Modifier.fillMaxSize(),
                         layoutType = layoutType,
                         hideBottomBar = hideGlobalBottomBar,
-                        podcastBottomClearance = if (hideGlobalBottomBar) 84.dp else 0.dp,
+                        podcastBottomClearance = podcastBottomClearance,
                         showFab = showPhoneFab,
                         useSharedFabTransform = useSharedFabTransform,
                         onFabClicked = {

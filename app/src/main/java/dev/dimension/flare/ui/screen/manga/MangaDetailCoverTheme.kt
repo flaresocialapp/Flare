@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import coil3.SingletonImageLoader
+import coil3.request.CachePolicy
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.size.Size
@@ -85,6 +86,8 @@ internal fun extractCoverSeedColor(
     return scored.firstOrNull()?.let { Color(it) }
 }
 
+internal fun deriveCoverSeedMemoryCacheKey(baseKey: String?): String? = baseKey?.let { "$it|seed64" }
+
 internal fun resolveMangaCoverColorScheme(
     generated: ColorScheme,
     ambient: ColorScheme,
@@ -114,9 +117,10 @@ internal fun resolveMangaCoverColorScheme(
         )
     } else {
         generated.copy(
-            background = generated.surfaceContainerLow,
+            background = generated.surfaceContainer,
             surface = generated.surfaceContainerLowest,
             surfaceContainerHigh = generated.surfaceContainerLowest,
+            surfaceContainerHighest = generated.surfaceContainerHigh,
         )
     }
 
@@ -154,6 +158,8 @@ internal fun MangaDetailCoverTheme(
                         .newBuilder()
                         .size(Size(COVER_QUANTIZE_SIZE_PX, COVER_QUANTIZE_SIZE_PX))
                         .allowHardware(false)
+                        .memoryCacheKey(deriveCoverSeedMemoryCacheKey(baseRequest.memoryCacheKey))
+                        .memoryCachePolicy(CachePolicy.DISABLED)
                         .build()
                 val result = SingletonImageLoader.get(context).execute(request)
                 if (result is SuccessResult) {

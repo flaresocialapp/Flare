@@ -1,5 +1,6 @@
 package dev.dimension.flare.ui.screen.manga
 
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -26,6 +27,7 @@ import dev.dimension.flare.ui.route.Route
 import kotlinx.collections.immutable.persistentListOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -258,6 +260,9 @@ class MangaDetailScreenTest {
         val oceanPixels = IntArray(64) { 0xFF1B6B93.toInt() }
         val seed = extractCoverSeedColor(oceanPixels, fallback)
         assertNotNull(seed)
+
+        val monochromePixels = IntArray(64) { 0xFF808080.toInt() }
+        assertEquals(Color(fallback), extractCoverSeedColor(monochromePixels, fallback))
     }
 
     @Test
@@ -312,9 +317,53 @@ class MangaDetailScreenTest {
                 pureColorMode = false,
             )
         assertEquals(coverGeneratedLight.primary, expressiveResolved.primary)
-        assertEquals(coverGeneratedLight.surfaceContainerLow, expressiveResolved.background)
+        assertEquals(coverGeneratedLight.surfaceContainer, expressiveResolved.background)
         assertEquals(coverGeneratedLight.surfaceContainerLowest, expressiveResolved.surface)
         assertEquals(coverGeneratedLight.surfaceContainerLowest, expressiveResolved.surfaceContainerHigh)
+        assertNotEquals(expressiveResolved.background, expressiveResolved.surfaceContainerLow)
+        assertNotEquals(expressiveResolved.background, expressiveResolved.surfaceContainerHigh)
+        assertNotEquals(expressiveResolved.surfaceContainerHigh, expressiveResolved.surfaceContainerHighest)
+
+        val ambientDark =
+            darkColorScheme(
+                background = Color.Black,
+                surface = Color(0xFF141414),
+                surfaceContainerLow = Color.Black,
+                surfaceContainerHigh = Color(0xFF141414),
+                surfaceContainerHighest = Color(0xFF141414),
+                primary = Color(0xFFC7BFFF),
+            )
+        val coverGeneratedDark =
+            dynamicColorScheme(
+                seedColor = Color(0xFF006399),
+                isDark = true,
+                isAmoled = false,
+                style = PaletteStyle.Expressive,
+                specVersion = ColorSpec.SpecVersion.SPEC_2025,
+            )
+        val pureDark =
+            resolveMangaCoverColorScheme(
+                generated = coverGeneratedDark,
+                ambient = ambientDark,
+                isDark = true,
+                pureColorMode = true,
+            )
+        assertEquals(coverGeneratedDark.primary, pureDark.primary)
+        assertEquals(coverGeneratedDark.secondaryContainer, pureDark.secondaryContainer)
+        assertEquals(ambientDark.background, pureDark.background)
+        assertEquals(ambientDark.surface, pureDark.surface)
+
+        val expressiveDark =
+            resolveMangaCoverColorScheme(
+                generated = coverGeneratedDark,
+                ambient = ambientDark,
+                isDark = true,
+                pureColorMode = false,
+            )
+        assertEquals(coverGeneratedDark.surfaceContainerLowest, expressiveDark.background)
+        assertEquals(coverGeneratedDark.surfaceContainer, expressiveDark.surface)
+        assertNotEquals(expressiveDark.background, expressiveDark.surfaceContainerLow)
+        assertNotEquals(expressiveDark.background, expressiveDark.surfaceContainerHigh)
     }
 
     @Test
@@ -534,5 +583,57 @@ class MangaDetailScreenTest {
         assertTrue(shouldHideGlobalBottomBarForRoute(mangaDetailRoute))
         assertFalse(shouldHideGlobalBottomBarForRoute(Route.Home))
         assertFalse(shouldHideGlobalBottomBarForRoute(null))
+    }
+
+    @Test
+    fun chapterProgressTrackColorRemainsDistinctFromPureModeSurface() {
+        val pureLight =
+            lightColorScheme(
+                surface = Color.White,
+                surfaceContainerHigh = Color.White,
+                surfaceContainerHighest = Color.White,
+                onSurface = Color.Black,
+            )
+        val pureDark =
+            darkColorScheme(
+                surface = Color(0xFF141414),
+                surfaceContainerHigh = Color(0xFF141414),
+                surfaceContainerHighest = Color(0xFF141414),
+                onSurface = Color.White,
+            )
+        assertNotEquals(pureLight.surface, resolveChapterProgressTrackColor(isCurrent = false, colorScheme = pureLight))
+        assertNotEquals(pureDark.surface, resolveChapterProgressTrackColor(isCurrent = false, colorScheme = pureDark))
+        assertNotEquals(
+            pureLight.secondaryContainer,
+            resolveChapterProgressTrackColor(isCurrent = true, colorScheme = pureLight),
+        )
+    }
+
+    @Test
+    fun formatChapterDisplayPageClampsOutOfRangePageIndex() {
+        assertNull(formatChapterDisplayPage(lastPageIndex = 0, pageCount = 20))
+        assertNull(formatChapterDisplayPage(lastPageIndex = 3, pageCount = 0))
+        assertEquals(5, formatChapterDisplayPage(lastPageIndex = 4, pageCount = 20))
+        assertEquals(20, formatChapterDisplayPage(lastPageIndex = 19, pageCount = 20))
+        assertEquals(20, formatChapterDisplayPage(lastPageIndex = 25, pageCount = 20))
+    }
+
+    @Test
+    fun coverSeedMemoryCacheKeyAvoidsCollisionWithHeroCoverKey() {
+        assertEquals("proxy|cover-url|seed64", deriveCoverSeedMemoryCacheKey("proxy|cover-url"))
+        assertNull(deriveCoverSeedMemoryCacheKey(null))
+    }
+
+    @Test
+    fun computePodcastBottomClearanceForRouteAppliesOnlyOnCompactOrMediumMangaDetail() {
+        val mangaDetailRoute =
+            Route.Manga.Detail(
+                mangaKey = MicroBlogKey("m-1", "manga.example"),
+                accountType = AccountType.GuestPlugin(platformId = "manga-plat", host = "manga.example"),
+            )
+        assertEquals(96.dp, computePodcastBottomClearanceForRoute(route = mangaDetailRoute, isBigScreen = false))
+        assertEquals(0.dp, computePodcastBottomClearanceForRoute(route = mangaDetailRoute, isBigScreen = true))
+        assertEquals(0.dp, computePodcastBottomClearanceForRoute(route = Route.Home, isBigScreen = false))
+        assertEquals(0.dp, computePodcastBottomClearanceForRoute(route = null, isBigScreen = false))
     }
 }

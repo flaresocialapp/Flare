@@ -233,6 +233,16 @@ internal fun computeAndroidMangaTabBottomClearance(
 
 internal fun shouldHideGlobalBottomBarForRoute(route: Route?): Boolean = route is Route.Manga.Detail
 
+internal fun computePodcastBottomClearanceForRoute(
+    route: Route?,
+    isBigScreen: Boolean,
+): Dp =
+    if (shouldHideGlobalBottomBarForRoute(route) && !isBigScreen) {
+        FloatingToolbarClearance
+    } else {
+        0.dp
+    }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MangaDetailScreen(
@@ -327,7 +337,7 @@ internal fun MangaDetailContent(
         }
 
     var topBarBottomPx by remember { mutableFloatStateOf(0f) }
-    var heroCtaBottomPx by remember(loadedDetail?.mangaKey, state.primaryReadTarget?.chapterId) {
+    var heroCtaBottomPx by remember(loadedDetail?.mangaKey, state.primaryReadTarget != null) {
         mutableStateOf<Float?>(null)
     }
     val isHeroReadCtaVisible by remember {
@@ -731,6 +741,7 @@ private fun MangaExpressiveFloatingToolbar(
                     )
                 },
                 shapes = IconButtonDefaults.shapes(),
+                modifier = Modifier.testTag("manga_floating_share"),
             ) {
                 FAIcon(
                     imageVector = FontAwesomeIcons.Solid.ShareNodes,
@@ -743,6 +754,7 @@ private fun MangaExpressiveFloatingToolbar(
                     uriHandler.openUri(DeeplinkRoute.OpenLinkDirectly(shareUrl).toUri())
                 },
                 shapes = IconButtonDefaults.shapes(),
+                modifier = Modifier.testTag("manga_floating_open_browser"),
             ) {
                 FAIcon(
                     imageVector = FontAwesomeIcons.Brands.Chrome,

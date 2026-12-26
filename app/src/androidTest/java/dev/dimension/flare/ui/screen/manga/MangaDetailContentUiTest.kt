@@ -15,8 +15,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -25,6 +28,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.dimension.flare.R
@@ -137,6 +141,11 @@ class MangaDetailContentUiTest {
         compose.onNodeWithTag("manga_tab_chapters").assertIsDisplayed()
         compose.onNodeWithTag("manga_tab_comments").assertIsDisplayed()
         compose.onNodeWithTag("manga_tab_recommendations").assertIsDisplayed()
+        val recsBounds = compose.onNodeWithTag("manga_tab_recommendations").getUnclippedBoundsInRoot()
+        assertTrue(
+            "3-tab Recommendations button should fit within 360dp compact width (bounds=$recsBounds)",
+            recsBounds.right <= 360.dp && recsBounds.width >= 90.dp,
+        )
 
         compose.onNodeWithTag("manga_tab_recommendations").performClick()
         compose.waitUntil(timeoutMillis = 5_000) {
@@ -335,6 +344,93 @@ class MangaDetailContentUiTest {
         compose.onNodeWithTag("manga_chapter_row_ch-2").assertIsDisplayed()
     }
 
+    @Test
+    fun floatingToolbarStaysVisibleWhenPrimaryReadTargetChangesWhileScrolled() {
+        val routes = mutableListOf<Route>()
+        var currentTarget by mutableStateOf(sampleReadTarget())
+
+        compose.setContent {
+            MangaTestHost(
+                detail = sampleDetail(),
+                chapters = sampleChapters(count = 20),
+                primaryReadTarget = currentTarget,
+                onNavigate = { routes.add(it) },
+            )
+        }
+
+        repeat(2) {
+            compose.onRoot().performTouchInput { swipeUp(startY = bottom * 0.85f, endY = bottom * 0.15f) }
+            compose.waitForIdle()
+        }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose
+                .onAllNodesWithTag("manga_floating_toolbar")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+
+        // Simulate marking current chapter read mid-scroll (primaryReadTarget advances to ch-3)
+        compose.runOnIdle {
+            currentTarget =
+                PrimaryReadTarget(
+                    chapterId = "ch-3",
+                    chapterTitle = "Chapter 3: Starlight Voyage",
+                    initialPage = 0,
+                    isContinue = false,
+                    isSingleChapterWork = false,
+                )
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("manga_floating_toolbar").assertIsDisplayed()
+        compose.onNodeWithTag("manga_floating_read_cta").performClick()
+        compose.runOnIdle {
+            val readerRoute = routes.lastOrNull() as? Route.Manga.Reader
+            assertEquals("ch-3", readerRoute?.chapterId)
+        }
+    }
+
+    @Test
+    fun floatingToolbarOmitsShareWhenUrlIsNullAndStaysHiddenOnWideScreen() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        var wideScreen by mutableStateOf(false)
+
+        compose.setContent {
+            MangaTestHost(
+                detail = sampleDetail(url = null),
+                chapters = sampleChapters(count = 20),
+                primaryReadTarget = sampleReadTarget(),
+                windowSizeClass = if (wideScreen) WindowSizeClass.Expanded else WindowSizeClass.Compact,
+            )
+        }
+
+        compose
+            .onNodeWithContentDescription(context.getString(R.string.gallery_detail_share_content_description))
+            .assertIsNotEnabled()
+
+        repeat(2) {
+            compose.onRoot().performTouchInput { swipeUp(startY = bottom * 0.85f, endY = bottom * 0.15f) }
+            compose.waitForIdle()
+        }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose
+                .onAllNodesWithTag("manga_floating_toolbar")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        compose.onNodeWithTag("manga_floating_read_cta").assertIsDisplayed()
+        compose.onNodeWithTag("manga_floating_share").assertDoesNotExist()
+        compose.onNodeWithTag("manga_floating_open_browser").assertDoesNotExist()
+
+        compose.runOnIdle { wideScreen = true }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose
+                .onAllNodesWithTag("manga_floating_toolbar")
+                .fetchSemanticsNodes()
+                .isEmpty()
+        }
+    }
+
     @Composable
     private fun MangaTestHost(
         detail: UiMangaDetail,
@@ -414,6 +510,7 @@ class MangaDetailContentUiTest {
 
     private fun sampleDetail(
         synopsis: String = "A voyage beyond the submerged constellations.",
+        url: String? = "https://manga.example/series/1",
         tagGroups: ImmutableList<UiMangaTagGroup> =
             persistentListOf(
                 UiMangaTagGroup(
@@ -440,7 +537,7 @@ class MangaDetailContentUiTest {
             artists = persistentListOf(),
             status = UiMangaStatus.Ongoing,
             content = synopsis.toUiPlainText(),
-            url = "https://manga.example/series/1",
+            url = url,
             updatedAt = null,
             readingDirection = MangaReadingDirection.Rtl,
             tagGroups = tagGroups,
