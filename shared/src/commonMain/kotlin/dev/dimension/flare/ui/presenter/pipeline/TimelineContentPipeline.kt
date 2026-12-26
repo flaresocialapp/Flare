@@ -78,6 +78,11 @@ internal data class TimelinePipelineProfile(
     }
 }
 
+internal data class ObservedTimelineItems(
+    val source: List<UiTimelineV2>,
+    val items: ImmutableList<UiTimelineV2>,
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class TimelineContentPipeline(
     val enricherHub: TimelineEnricherHub,
@@ -131,7 +136,12 @@ internal class TimelineContentPipeline(
     fun observeItems(
         items: Flow<List<UiTimelineV2>>,
         dispatcher: CoroutineDispatcher = Dispatchers.Default,
-    ): Flow<ImmutableList<UiTimelineV2>> {
+    ): Flow<ImmutableList<UiTimelineV2>> = observeItemsWithSource(items = items, dispatcher = dispatcher).map { it.items }
+
+    fun observeItemsWithSource(
+        items: Flow<List<UiTimelineV2>>,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ): Flow<ObservedTimelineItems> {
         val memoRef = AtomicReference(PipelineMemoState())
         val previousOutputRef = AtomicReference<ImmutableList<UiTimelineV2>>(persistentListOf())
         return combineInputs(
@@ -145,7 +155,7 @@ internal class TimelineContentPipeline(
                     memoRef.store(PipelineMemoState())
                     previousOutputRef.store(persistentListOf())
                     enricherHub.onVisibleItems(0L, inputs.submissionRevision, emptyList())
-                    return@mapLatest persistentListOf()
+                    return@mapLatest ObservedTimelineItems(rawItems, persistentListOf())
                 }
                 withContext(dispatcher) {
                     val context = currentCoroutineContext()
@@ -185,7 +195,7 @@ internal class TimelineContentPipeline(
                         }
                     context.ensureActive()
                     previousOutputRef.store(result)
-                    result
+                    ObservedTimelineItems(rawItems, result)
                 }
             }
     }

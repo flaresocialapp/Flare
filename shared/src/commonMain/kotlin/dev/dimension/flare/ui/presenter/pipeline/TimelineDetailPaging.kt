@@ -2,6 +2,7 @@ package dev.dimension.flare.ui.presenter.pipeline
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -32,17 +33,19 @@ import dev.dimension.flare.ui.model.takeSuccess
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.koin.core.error.InstanceCreationException
@@ -111,9 +114,10 @@ internal fun rememberDetailPagingStateFromFactories(
                                 ),
                             )
                         }
+                    }.catch { error ->
+                        if (error is CancellationException) throw error
+                        emitAll(PagingData.emptyFlow(isError = true))
                     }
-                }.catch {
-                    emitAll(PagingData.emptyFlow(isError = true))
                 }
         }
     val rawItems = rawFlow.collectAsPagingItems()
@@ -242,9 +246,28 @@ internal fun rememberBoundTimelineItems(
                 addAll(header)
             }
         }
-    val boundItems by remember(pipeline, combinedItems) {
-        pipeline.observeItems(flowOf(combinedItems), dispatcher = Dispatchers.Main.immediate)
-    }.collectAsState(initial = combinedItems)
+    val lastEmitted = remember(pipeline) { arrayOfNulls<List<UiTimelineV2>>(1) }
+    val itemsFlow =
+        remember(pipeline) {
+            lastEmitted[0] = combinedItems
+            MutableSharedFlow<List<UiTimelineV2>>(
+                replay = 1,
+                onBufferOverflow = BufferOverflow.DROP_OLDEST,
+            ).also { it.tryEmit(combinedItems) }
+        }
+    SideEffect {
+        if (lastEmitted[0] !== combinedItems) {
+            lastEmitted[0] = combinedItems
+            itemsFlow.tryEmit(combinedItems)
+        }
+    }
+    val observed by remember(pipeline) {
+        pipeline.observeItemsWithSource(itemsFlow, dispatcher = Dispatchers.Main.immediate)
+    }.collectAsState(initial = ObservedTimelineItems(source = combinedItems, items = combinedItems.toImmutableList()))
+    if (observed.source !== combinedItems) {
+        return current to header
+    }
+    val boundItems = observed.items
     return remember(current, header, boundItems) {
         val expectedSize = (if (currentData != null) 1 else 0) + header.size
         if (boundItems.size != expectedSize) {
