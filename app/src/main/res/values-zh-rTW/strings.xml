@@ -1031,8 +1031,10 @@
     <string name="plugin_timeline_processor_toggle">時間軸貼文小工具</string>
     <string name="plugin_up_to_date">GitHub 外掛程式已更新</string>
     <string name="manga_detail_read">開始閱讀</string>
+    <string name="manga_detail_continue">繼續</string>
     <string name="manga_detail_start_chapter">閱讀：%1$s</string>
     <string name="manga_detail_continue_chapter">繼續閱讀：%1$s</string>
+    <string name="manga_detail_read_progress">已讀 %1$d / %2$d</string>
     <string name="manga_detail_chapters_title">章節</string>
     <string name="manga_detail_tab_comments">評論</string>
     <string name="manga_detail_tab_recommendations">推薦</string>

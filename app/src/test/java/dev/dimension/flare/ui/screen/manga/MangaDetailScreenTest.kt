@@ -1,5 +1,10 @@
 package dev.dimension.flare.ui.screen.manga
 
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.Color
+import com.materialkolor.PaletteStyle
+import com.materialkolor.dynamicColorScheme
+import com.materialkolor.dynamiccolor.ColorSpec
 import dev.dimension.flare.model.AccountType
 import dev.dimension.flare.model.MicroBlogKey
 import dev.dimension.flare.ui.model.ClickEvent
@@ -13,6 +18,8 @@ import dev.dimension.flare.ui.render.uiRichTextOf
 import kotlinx.collections.immutable.persistentListOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -232,5 +239,73 @@ class MangaDetailScreenTest {
 
         assertFalse(shouldShowAndroidMangaSynopsisAndTagsCard(detail = titleOnlyDetail, translationBar = null))
         assertTrue(shouldShowAndroidMangaSynopsisAndTagsCard(detail = titleOnlyDetail, translationBar = idleBar))
+    }
+
+    @Test
+    fun extractCoverSeedColorHandlesEmptyTransparentAndSaturatedPixels() {
+        val fallback = 0xFF1B6B93.toInt()
+        assertNull(extractCoverSeedColor(intArrayOf(), fallback))
+        assertNull(extractCoverSeedColor(intArrayOf(0x00FF0000, 0x0000FF00), fallback))
+
+        val oceanPixels = IntArray(64) { 0xFF1B6B93.toInt() }
+        val seed = extractCoverSeedColor(oceanPixels, fallback)
+        assertNotNull(seed)
+    }
+
+    @Test
+    fun mangaCoverSeedCacheEvictsLeastRecentlyUsedEntryBeyondCapacity() {
+        val cache = MangaCoverSeedCache(maxEntries = 2)
+        cache.put("a", Color(0xFF112233))
+        cache.put("b", Color(0xFF445566))
+        assertEquals(Color(0xFF112233), cache["a"])
+        cache.put("c", Color(0xFF778899))
+        assertEquals(Color(0xFF112233), cache["a"])
+        assertNull(cache["b"])
+        assertEquals(Color(0xFF778899), cache["c"])
+    }
+
+    @Test
+    fun resolveMangaCoverColorSchemePreservesPureSurfacesInPureModeAndTintedHierarchyOtherwise() {
+        val ambientLight =
+            lightColorScheme(
+                background = Color(0xFFF5F5F5),
+                surface = Color.White,
+                surfaceContainerLow = Color(0xFFF5F5F5),
+                surfaceContainerHigh = Color.White,
+                primary = Color(0xFF5746A8),
+            )
+        val coverGeneratedLight =
+            dynamicColorScheme(
+                seedColor = Color(0xFF006399),
+                isDark = false,
+                isAmoled = false,
+                style = PaletteStyle.Expressive,
+                specVersion = ColorSpec.SpecVersion.SPEC_2025,
+            )
+
+        val pureResolved =
+            resolveMangaCoverColorScheme(
+                generated = coverGeneratedLight,
+                ambient = ambientLight,
+                isDark = false,
+                pureColorMode = true,
+            )
+        assertEquals(coverGeneratedLight.primary, pureResolved.primary)
+        assertEquals(coverGeneratedLight.secondaryContainer, pureResolved.secondaryContainer)
+        assertEquals(coverGeneratedLight.tertiaryContainer, pureResolved.tertiaryContainer)
+        assertEquals(ambientLight.background, pureResolved.background)
+        assertEquals(ambientLight.surface, pureResolved.surface)
+
+        val expressiveResolved =
+            resolveMangaCoverColorScheme(
+                generated = coverGeneratedLight,
+                ambient = ambientLight,
+                isDark = false,
+                pureColorMode = false,
+            )
+        assertEquals(coverGeneratedLight.primary, expressiveResolved.primary)
+        assertEquals(coverGeneratedLight.surfaceContainerLow, expressiveResolved.background)
+        assertEquals(coverGeneratedLight.surfaceContainerLowest, expressiveResolved.surface)
+        assertEquals(coverGeneratedLight.surfaceContainerLowest, expressiveResolved.surfaceContainerHigh)
     }
 }

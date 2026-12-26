@@ -1057,8 +1057,10 @@
     <string name="pixiv_ranking_day_r18_ai_title">R-18 AI 日榜</string>
     <string name="unable_to_open_link">无法打开此链接</string>
     <string name="manga_detail_read">开始阅读</string>
+    <string name="manga_detail_continue">继续</string>
     <string name="manga_detail_start_chapter">阅读：%1$s</string>
     <string name="manga_detail_continue_chapter">继续阅读：%1$s</string>
+    <string name="manga_detail_read_progress">已读 %1$d / %2$d</string>
     <string name="manga_detail_chapters_title">章节</string>
     <string name="manga_detail_tab_comments">评论</string>
     <string name="manga_detail_tab_recommendations">推荐</string>

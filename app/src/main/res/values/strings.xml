@@ -1123,8 +1123,10 @@
     <string name="plugin_permission_timeline_post_access">Read displayed timeline posts to attach widgets, which may send post content to permitted network origins</string>
     <string name="plugin_timeline_processor_toggle">Timeline post widgets</string>
     <string name="manga_detail_read">Read</string>
+    <string name="manga_detail_continue">Continue</string>
     <string name="manga_detail_start_chapter">Read: %1$s</string>
     <string name="manga_detail_continue_chapter">Continue: %1$s</string>
+    <string name="manga_detail_read_progress">%1$d / %2$d read</string>
     <string name="manga_detail_chapters_title">Chapters</string>
     <string name="manga_detail_tab_comments">Comments</string>
     <string name="manga_detail_tab_recommendations">Recommendations</string>

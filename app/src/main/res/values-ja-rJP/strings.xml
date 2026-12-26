@@ -1012,8 +1012,10 @@
     <string name="visibility_self">自分のみ</string>
     <string name="visibility_self_description">あなただけがこの投稿を見ることができます</string>
     <string name="manga_detail_read">読む</string>
+    <string name="manga_detail_continue">続ける</string>
     <string name="manga_detail_start_chapter">読む: %1$s</string>
     <string name="manga_detail_continue_chapter">続きを読む: %1$s</string>
+    <string name="manga_detail_read_progress">%1$d / %2$d 既読</string>
     <string name="manga_detail_chapters_title">チャプター</string>
     <string name="manga_detail_tab_comments">コメント</string>
     <string name="manga_detail_tab_recommendations">おすすめ</string>
