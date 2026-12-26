@@ -233,10 +233,6 @@ internal class ItemAccessObserverEnricher : TimelineEnricher {
         state.load().active?.onItemAccessed(item)
     }
 
-    override fun onSourceReset() {
-        state.store(ObserverState())
-    }
-
     private inline fun updateState(transform: (ObserverState) -> ObserverState) {
         while (true) {
             val current = state.load()

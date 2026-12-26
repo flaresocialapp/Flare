@@ -218,10 +218,16 @@ class TimelineEnricherTest {
         enricher.setPendingObserver(obs2)
         enricher.onSourceReset()
         enricher.onItemAccessed(post1)
+        assertEquals(listOf(post1.statusKey, post2.statusKey, post1.statusKey), obs1.accessed)
+        assertEquals(listOf(post3.statusKey, post1.statusKey), obs2.accessed)
+
         enricher.onRefreshPresented()
         enricher.onItemAccessed(post2)
-        assertEquals(listOf(post1.statusKey, post2.statusKey), obs1.accessed)
-        assertEquals(listOf(post3.statusKey, post1.statusKey), obs2.accessed)
+        assertEquals(listOf(post3.statusKey, post1.statusKey, post2.statusKey), obs2.accessed)
+
+        enricher.clearObserver(obs2)
+        enricher.onItemAccessed(post3)
+        assertEquals(listOf(post3.statusKey, post1.statusKey, post2.statusKey), obs2.accessed)
     }
 
     @Test
