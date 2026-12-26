@@ -151,7 +151,17 @@ private fun collectStateCandidatePosts(
     return out
 }
 
-private fun UiTimelineV2.collectPluginCandidatePostsInto(
+internal fun UiTimelineV2.collectPluginCandidatePosts(stripWidgets: Boolean = false): List<UiTimelineV2.Post> {
+    val candidates = ArrayList<UiTimelineV2.Post>()
+    collectPluginCandidatePostsInto(
+        out = candidates,
+        seenKeys = LinkedHashSet(),
+        stripWidgets = stripWidgets,
+    )
+    return candidates
+}
+
+internal fun UiTimelineV2.collectPluginCandidatePostsInto(
     out: MutableList<UiTimelineV2.Post>,
     seenKeys: MutableSet<String>?,
     stripWidgets: Boolean,
