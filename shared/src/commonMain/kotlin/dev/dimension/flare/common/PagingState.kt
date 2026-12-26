@@ -154,6 +154,49 @@ public sealed class PagingState<T> {
             override fun itemContentType(contentType: ((item: T) -> Any?)?): (index: Int) -> Any? =
                 { index -> contentType?.let { items.getOrNull(index)?.let(it) } }
         }
+
+        @Immutable
+        internal data class SnapshotSuccess<T : Any>(
+            private val items: ImmutableList<T>,
+            val snapshotIdentity: Any,
+            private val isCurrentSnapshot: () -> Boolean,
+            private val onAccess: (index: Int, item: T) -> Unit,
+            private val onRefresh: suspend () -> Unit,
+            private val onRetry: () -> Unit,
+            override val isRefreshing: Boolean,
+            override val appendState: LoadState,
+            override val sourceAppendState: LoadState = appendState,
+        ) : Success<T>() {
+            override val itemCount: Int
+                get() = items.size
+
+            override operator fun get(index: Int): T? {
+                val item = items.getOrNull(index) ?: return null
+                // Only send load hints for the current snapshot. An older UI state must
+                // keep its count, keys, content types and items from the same snapshot.
+                if (isCurrentSnapshot()) {
+                    onAccess(index, item)
+                }
+                return item
+            }
+
+            override fun peek(index: Int): T? = items.getOrNull(index)
+
+            override suspend fun refreshSuspend() {
+                onRefresh()
+            }
+
+            override fun retry() {
+                onRetry()
+            }
+
+            override fun itemKey(key: ((item: T) -> Any)?): (index: Int) -> Any =
+                // The enum and pair are Android-saveable and reserve placeholder keys separately from item keys.
+                { index -> key?.let { items.getOrNull(index)?.let(it) } ?: (PagingPlaceholder.Key to index) }
+
+            override fun itemContentType(contentType: ((item: T) -> Any?)?): (index: Int) -> Any? =
+                { index -> contentType?.let { items.getOrNull(index)?.let(it) } }
+        }
     }
 }
 
