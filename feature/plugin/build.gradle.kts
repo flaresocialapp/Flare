@@ -285,7 +285,7 @@ val generatePluginSdk by tasks.registering(GeneratePluginSdkTask::class) {
     sdkDir.set(sdk)
     sdkDocumentPaths.set(sdkSources.keys.toList())
     sdkSourceRelativePaths.set(sdkSources.values.toList())
-    sdkFiles.from(sdkSources.values.map(sdk::file))
+    sdkFiles.from(sdk.asFileTree.matching { include(sdkSources.values) })
     iconFile.set(sdk.file("assets/github-template/assets/icon.png"))
     commonKotlinDir.set(layout.buildDirectory.dir("generated/pluginSdkCommon"))
     jvmResourcesDir.set(layout.buildDirectory.dir("generated/pluginSdkResources"))

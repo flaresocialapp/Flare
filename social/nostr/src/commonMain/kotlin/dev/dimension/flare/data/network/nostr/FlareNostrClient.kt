@@ -3,6 +3,7 @@ package dev.dimension.flare.data.network.nostr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -10,6 +11,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
@@ -391,11 +393,29 @@ internal class DefaultFlareNostrClient(
             )
         }
         if (alreadyClosed) return RelayPublishResult(false, "Client closed")
-        val socket = sendNow
-        if (socket != null) {
-            if (!socket.send(wireFrame)) {
-                state.update { current ->
-                    val relayState = current.relays[relay] ?: return@update current
+        var socket = sendNow
+        var needsReconnect = socket == null
+        var attempts = 0
+        while (socket != null) {
+            if (socket.send(wireFrame)) break
+            val failedSocket = socket
+            var closedDuringRetry = false
+            var nextSocket: RelayWebSocket? = null
+            var shouldReconnect = false
+            state.update { current ->
+                nextSocket = null
+                shouldReconnect = false
+                closedDuringRetry = current.closed
+                if (current.closed) return@update current
+                val key = relay to eventId
+                if (current.publishWaiters[key]?.any { it === waiter } != true) return@update current
+                val relayState = current.relays[relay] ?: return@update current
+                val replacement = relayState.socket
+                if (replacement !== failedSocket && relayState.isOpen && replacement != null && attempts < MAX_PUBLISH_RETRIES) {
+                    nextSocket = replacement
+                    current
+                } else {
+                    shouldReconnect = true
                     current.copy(
                         relays =
                             current.relays + (
@@ -403,9 +423,13 @@ internal class DefaultFlareNostrClient(
                             ),
                     )
                 }
-                ensureConnected(relay)
             }
-        } else {
+            if (closedDuringRetry) return RelayPublishResult(false, "Client closed")
+            needsReconnect = shouldReconnect
+            socket = nextSocket
+            attempts++
+        }
+        if (needsReconnect) {
             ensureConnected(relay)
         }
         return try {
@@ -434,24 +458,25 @@ internal class DefaultFlareNostrClient(
     }
 
     private fun ensureConnected(relay: QuartzNormalizedRelayUrl) {
-        var socketToConnect: RelayWebSocket? = null
+        var reservedGeneration: Long? = null
         state.update { current ->
-            socketToConnect = null
+            reservedGeneration = null
             if (current.closed) return@update current
             val existing = current.relays[relay] ?: RelayState()
+            if (existing.isConnecting && existing.socket == null) {
+                return@update current
+            }
             if (existing.socket != null && !existing.socket.needsReconnect()) {
                 return@update current
             }
             val nextGeneration = existing.generation + 1L
-            val listener = RelayListener(relay, nextGeneration)
-            val newSocket = websocketFactory.build(relay, listener)
-            socketToConnect = newSocket
+            reservedGeneration = nextGeneration
             current.copy(
                 relays =
                     current.relays + (
                         relay to
                             existing.copy(
-                                socket = newSocket,
+                                socket = null,
                                 generation = nextGeneration,
                                 isOpen = false,
                                 isConnecting = true,
@@ -463,7 +488,31 @@ internal class DefaultFlareNostrClient(
                     ),
             )
         }
-        socketToConnect?.connect()
+        val generation = reservedGeneration ?: return
+        val newSocket =
+            try {
+                websocketFactory.build(relay, RelayListener(relay, generation))
+            } catch (t: Throwable) {
+                state.update { current ->
+                    val latest = current.relays[relay] ?: return@update current
+                    if (latest.generation != generation || latest.socket != null) return@update current
+                    current.copy(relays = current.relays + (relay to latest.copy(isConnecting = false)))
+                }
+                throw t
+            }
+        var installed = false
+        state.update { current ->
+            installed = false
+            val latest = current.relays[relay] ?: return@update current
+            if (current.closed || latest.generation != generation) return@update current
+            installed = true
+            current.copy(relays = current.relays + (relay to latest.copy(socket = newSocket)))
+        }
+        if (installed) {
+            newSocket.connect()
+        } else {
+            newSocket.disconnect()
+        }
     }
 
     private fun triggerAuth(
@@ -592,49 +641,90 @@ internal class DefaultFlareNostrClient(
         closedMessage: String,
     ) {
         val job =
-            parentScope.launch {
-                val outcome = awaitAuthOutcome(relay, sentAuthMark, settleTimeout = 15.seconds)
-                val current = state.value
-                val entry = current.subscriptions[subId] ?: return@launch
-                val filters = entry.filtersByRelay[relay] ?: return@launch
-                val relayState = current.relays[relay]
-                if (
-                    outcome == RelayAuthOutcome.AUTHENTICATED &&
-                    !current.closed &&
-                    relayState?.isOpen == true &&
-                    relayState.socket != null
-                ) {
-                    state.update { latest ->
-                        val latestRelay = latest.relays[relay] ?: return@update latest
-                        latest.copy(
-                            relays =
-                                latest.relays + (
-                                    relay to
-                                        latestRelay.copy(
-                                            sentSubAuthMarks =
-                                                latestRelay.sentSubAuthMarks + (
-                                                    subId to AuthMark(latestRelay.authSuccessCount, latestRelay.authFailureCount)
-                                                ),
-                                        )
-                                ),
-                        )
+            parentScope.launch(start = CoroutineStart.LAZY) {
+                val key = relay to subId
+                try {
+                    val outcome = awaitAuthOutcome(relay, sentAuthMark, settleTimeout = 15.seconds)
+                    val initial = state.value
+                    val entry = initial.subscriptions[subId] ?: return@launch
+                    val filters = entry.filtersByRelay[relay] ?: return@launch
+                    val expectedGeneration = initial.relays[relay]?.generation
+                    if (outcome == RelayAuthOutcome.AUTHENTICATED && expectedGeneration != null) {
+                        var socketToSend: RelayWebSocket? = null
+                        var shouldNotifyClosed = false
+                        state.update { latest ->
+                            socketToSend = null
+                            shouldNotifyClosed = false
+                            if (!isActive || latest.closed || latest.retryJobs[key] !== coroutineContext[Job]) {
+                                return@update latest
+                            }
+                            val latestEntry = latest.subscriptions[subId]
+                            if (latestEntry !== entry || relay !in latestEntry.filtersByRelay) return@update latest
+                            val latestRelay = latest.relays[relay]
+                            if (latestRelay == null || !latestRelay.isOpen || latestRelay.socket == null) {
+                                shouldNotifyClosed = true
+                                return@update latest
+                            }
+                            if (latestRelay.generation != expectedGeneration) {
+                                return@update latest
+                            }
+                            socketToSend = latestRelay.socket
+                            latest.copy(
+                                relays =
+                                    latest.relays + (
+                                        relay to
+                                            latestRelay.copy(
+                                                sentSubAuthMarks =
+                                                    latestRelay.sentSubAuthMarks + (
+                                                        subId to AuthMark(latestRelay.authSuccessCount, latestRelay.authFailureCount)
+                                                    ),
+                                            )
+                                    ),
+                            )
+                        }
+                        val socket = socketToSend
+                        if (socket != null) {
+                            if (
+                                socket.send(encodeReqMessage(subId, filters)) &&
+                                (subId !in state.value.subscriptions || state.value.closed)
+                            ) {
+                                socket.send(encodeCloseMessage(subId))
+                            }
+                        } else if (shouldNotifyClosed) {
+                            entry.listener.onClosed(relay, closedMessage)
+                        }
+                    } else if (isActive && !initial.closed && subId in initial.subscriptions) {
+                        entry.listener.onClosed(relay, closedMessage)
                     }
-                    relayState.socket.send(encodeReqMessage(subId, filters))
-                } else {
-                    entry.listener.onClosed(relay, closedMessage)
+                } finally {
+                    val self = coroutineContext[Job]
+                    state.update { latest ->
+                        if (latest.retryJobs[key] === self) {
+                            latest.copy(retryJobs = latest.retryJobs - key)
+                        } else {
+                            latest
+                        }
+                    }
                 }
             }
         var previous: Job? = null
+        var registered = false
         state.update { current ->
             val key = relay to subId
             previous = current.retryJobs[key]
-            if (current.closed || subId !in current.subscriptions) {
+            registered = !current.closed && subId in current.subscriptions
+            if (!registered) {
                 current
             } else {
                 current.copy(retryJobs = current.retryJobs + (key to job))
             }
         }
         previous?.cancel()
+        if (registered) {
+            job.start()
+        } else {
+            job.cancel()
+        }
     }
 
     private inner class RelayListener(
@@ -832,5 +922,9 @@ internal class DefaultFlareNostrClient(
             authJob?.cancel()
             failedWaiters.forEach { it.result.complete(RelayPublishResult(false, reason)) }
         }
+    }
+
+    private companion object {
+        const val MAX_PUBLISH_RETRIES = 3
     }
 }

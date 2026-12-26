@@ -2,6 +2,7 @@ package dev.dimension.flare.data.network.nostr
 
 import dev.dimension.flare.common.JSON
 import dev.dimension.flare.data.platform.NostrSignerCredential
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -16,6 +17,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl as QuartzNormalizedRelayUrl
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class NostrBunkerCompatibilityTest {
@@ -192,6 +195,73 @@ class NostrBunkerCompatibilityTest {
                 val elapsed = testScheduler.currentTime - start
                 assertTrue(error.message?.contains("Failed to publish bunker request to any relay") == true)
                 assertTrue(elapsed < 2_000, "Rejected bunker publish stalled for $elapsed ms")
+                assertEquals(0, network.client.registrySizes().liveRequests)
+            }
+        }
+
+    @Test
+    fun closeCancelsInFlightAndPreventsSubsequentBunkerRpcPromptly() =
+        runTest {
+            QuartzTestRelays(backgroundScope).use { network ->
+                val user = nostrTestSigner()
+                val bunker = nostrTestSigner(1)
+                network.silentOkRelays = network.relays
+                val credential =
+                    NostrSignerCredential.Bunker(
+                        buildBunkerUri(bunker.pubKey, network.relays.take(1), null),
+                        user.pubKey,
+                        secret = "2".repeat(64),
+                    )
+                val session = NostrBunkerSession(credential, suppliedClient = network.client)
+                val start = testScheduler.currentTime
+                val pending =
+                    async {
+                        session.sign(NostrEventTemplate(1700000000, 1, emptyArray(), "close race"))
+                    }
+                runCurrent()
+                session.close()
+                assertFailsWith<CancellationException> { pending.await() }
+                val elapsed = testScheduler.currentTime - start
+                assertTrue(elapsed < 2_000, "Bunker close stalled in-flight RPC for $elapsed ms")
+                assertFailsWith<IllegalStateException> {
+                    session.sign(NostrEventTemplate(1700000000, 1, emptyArray(), "after close"))
+                }
+                assertEquals(0, network.client.registrySizes().liveRequests)
+            }
+        }
+
+    @Test
+    fun closeRacingWithPublishCancelsBunkerRpcPromptly() =
+        runTest {
+            QuartzTestRelays(backgroundScope).use { network ->
+                val user = nostrTestSigner()
+                val bunker = nostrTestSigner(1)
+                network.silentOkRelays = network.relays
+                lateinit var session: NostrBunkerSession
+                val closingClient =
+                    object : FlareNostrClient by network.client {
+                        override suspend fun publishAndCollect(
+                            event: SignedNostrEvent,
+                            relays: Set<QuartzNormalizedRelayUrl>,
+                            timeout: Duration,
+                        ): Map<QuartzNormalizedRelayUrl, RelayPublishResult> {
+                            session.close()
+                            return emptyMap()
+                        }
+                    }
+                val credential =
+                    NostrSignerCredential.Bunker(
+                        buildBunkerUri(bunker.pubKey, network.relays.take(1), null),
+                        user.pubKey,
+                        secret = "2".repeat(64),
+                    )
+                session = NostrBunkerSession(credential, suppliedClient = closingClient)
+                val start = testScheduler.currentTime
+                assertFailsWith<CancellationException> {
+                    session.sign(NostrEventTemplate(1700000000, 1, emptyArray(), "close during publish"))
+                }
+                val elapsed = testScheduler.currentTime - start
+                assertTrue(elapsed < 2_000, "Bunker close racing publish stalled for $elapsed ms")
                 assertEquals(0, network.client.registrySizes().liveRequests)
             }
         }

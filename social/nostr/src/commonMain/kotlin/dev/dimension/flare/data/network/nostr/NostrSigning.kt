@@ -20,6 +20,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -389,10 +390,15 @@ internal class NostrBunkerSession(
         method: String,
         params: List<String>,
     ): JsonObject {
+        check(!closed.value) { "Bunker session closed" }
         val requestId = Uuid.random().toString()
         val deferred = CompletableDeferred<JsonObject>()
         pendingResponses.update { it + (requestId to deferred) }
         try {
+            if (closed.value) {
+                deferred.cancel()
+                error("Bunker session closed")
+            }
             val requestJson =
                 buildJsonObject {
                     put("id", requestId)
@@ -447,8 +453,7 @@ internal class NostrBunkerSession(
     override fun close() {
         closed.value = true
         remote.value?.let { client.unsubscribe(it.subId) }
-        val pending = pendingResponses.value.values.toList()
-        pendingResponses.value = emptyMap()
+        val pending = pendingResponses.getAndUpdate { emptyMap() }.values
         pending.forEach { it.cancel() }
         transport?.close()
     }

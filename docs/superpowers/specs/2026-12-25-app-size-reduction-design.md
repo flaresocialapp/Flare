@@ -393,7 +393,7 @@ Every workstream must pass its functional tests **and** record before/after bina
 | Metric | Baseline (`c199c160f`) | Phase 1 (`7fccf0f06`) | Phase 2 (`9c6044e6a`) | Phase 1 → Phase 2 | Cumulative vs Baseline |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | **Universal APK `file-size`** | `24,605,096 B` (`23.47 MiB`) | `22,234,534 B` (`21.20 MiB`) | **`22,057,803 B` (`21.04 MiB`)** | `-176,731 B` (`-0.8%`) | **`-2,547,293 B` (`-2.43 MiB`, `-10.4%`)** |
-| **Universal APK `download-size`** (`apkanalyzer`) | `19,290,821 B` (`18.40 MiB`) | `17,625,747 B` (`16.81 MiB`) | **`17,442,980 B` (`16.64 MiB`)** | `-182,767 B` (`-1.0%`) | **`-1,847,841 B` (`-1.76 MiB`, `-9.6%`)** |
+| **Universal APK `download-size`** (`apkanalyzer`) | `19,290,821 B` (`18.40 MiB`) | `17,625,747 B` (`16.81 MiB`) | **`17,442,980 B` (`16.63 MiB`)** | `-182,767 B` (`-1.0%`) | **`-1,847,841 B` (`-1.76 MiB`, `-9.6%`)** |
 | **Universal APK uncompressed entries** | `~36.28 MiB` | `32,360,745 B` (`30.86 MiB`) | **`31,653,985 B` (`30.19 MiB`)** | `-706,760 B` (`-2.2%`) | **`-6.09 MiB` (`-16.8%`)** |
 | `*.dex` raw / compressed | `22,740,204 B` / `10,410,034 B` | `19,493,948 B` / `9,362,522 B` | **`18,685,512 B` / `9,073,922 B`** | `-808,436 B` (`-4.1%`) / `-288,600 B` (`-3.1%`) | **`-4,054,692 B` (`-17.8%`) / `-1,336,112 B` (`-12.8%`)** |
 | DEX defined bytes (`mapping.txt`) | `~18.40 MiB` | `16,371,833 B` (`15.61 MiB`) | **`15,987,226 B` (`15.25 MiB`)** | `-384,607 B` (`-2.3%`) | **`-3.15 MiB` (`-17.1%`)** |
