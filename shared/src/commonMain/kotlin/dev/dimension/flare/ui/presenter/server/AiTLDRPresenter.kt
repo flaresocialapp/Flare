@@ -50,7 +50,6 @@ public class AiTLDRPresenter(
 
     private suspend fun legacyFlareTldr(): String {
         return "Sorry, but the TLDR feature is not configured. Please set up your AI configuration in the settings to use this feature."
-//        val flareServerUrl = appDataStore.flareDataStore.data.first().serverUrl
 //        return FlareDataSource(flareServerUrl).tldr(source, targetLanguage)
     }
 

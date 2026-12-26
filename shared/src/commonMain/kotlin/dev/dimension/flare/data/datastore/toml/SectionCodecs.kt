@@ -2,6 +2,7 @@ package dev.dimension.flare.data.datastore.toml
 
 import dev.dimension.flare.common.JSON
 import dev.dimension.flare.common.JSON_WITH_ENCODE_DEFAULT
+import dev.dimension.flare.data.datastore.model.AppSettings
 import dev.dimension.flare.data.model.ProxyMode
 import dev.dimension.flare.data.model.ProxyPolicy
 import dev.dimension.flare.data.model.ProxySettings
@@ -44,6 +45,34 @@ internal class StandardSectionCodec<T>(
     ): JsonObject {
         val encoded = TolerantJsonCodec.encodeSparse(serializer, value)
         return TolerantJsonCodec.mergePreservingUnknownKeys(existing, encoded, serializer.descriptor)
+    }
+}
+
+internal object AppSettingsSectionCodec : SectionCodec<AppSettings> {
+    private const val AI_CONFIG_KEY = "aiConfig"
+    private val DEPRECATED_AI_CONFIG_KEYS = setOf("translation", "preTranslation")
+    private val delegate = StandardSectionCodec("app", AppSettings.serializer()) { AppSettings() }
+
+    override val sectionKey: String = delegate.sectionKey
+
+    override fun decode(section: JsonElement?): AppSettings = delegate.decode(section)
+
+    override fun encodeAndMerge(
+        existing: JsonElement?,
+        value: AppSettings,
+    ): JsonObject = delegate.encodeAndMerge(existing, value).stripDeprecatedAiConfigTombstones()
+
+    private fun JsonObject.stripDeprecatedAiConfigTombstones(): JsonObject {
+        val aiConfig = this[AI_CONFIG_KEY] as? JsonObject ?: return this
+        val cleanedAiConfig = aiConfig.filterKeys { it !in DEPRECATED_AI_CONFIG_KEYS }
+        if (cleanedAiConfig.size == aiConfig.size) return this
+        val updated = toMutableMap()
+        if (cleanedAiConfig.isEmpty()) {
+            updated.remove(AI_CONFIG_KEY)
+        } else {
+            updated[AI_CONFIG_KEY] = JsonObject(cleanedAiConfig)
+        }
+        return JsonObject(updated)
     }
 }
 

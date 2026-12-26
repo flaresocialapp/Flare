@@ -100,13 +100,14 @@ class ProfileTabsHandlerTest : RobolectricTest() {
 
     private fun accountTest(block: suspend TestScope.(AccountRepository) -> Unit) =
         runTest {
+            val appData = AppDataStore(storage)
             val accounts =
                 AccountRepository(
                     app,
                     backgroundScope,
-                    AppDataStore(storage),
+                    appData,
                     db,
-                    ProxyRepository(storage),
+                    ProxyRepository(appData),
                     testPlatformRegistry(),
                     DraftRepository(app, DraftMediaStore(storage)),
                 )

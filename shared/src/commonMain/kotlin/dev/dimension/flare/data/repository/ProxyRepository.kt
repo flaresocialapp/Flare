@@ -1,10 +1,7 @@
 package dev.dimension.flare.data.repository
 
 import androidx.datastore.core.DataStore
-import androidx.datastore.core.DataStoreFactory
-import dev.dimension.flare.common.protobufSerializer
-import dev.dimension.flare.data.datastore.createDataStoreStorage
-import dev.dimension.flare.data.io.FileStorage
+import dev.dimension.flare.data.datastore.AppDataStore
 import dev.dimension.flare.data.model.ProxyPolicy
 import dev.dimension.flare.data.model.ProxyProfile
 import dev.dimension.flare.data.model.ProxySettings
@@ -23,11 +20,7 @@ public class ProxyRepository(
     private val store: DataStore<ProxySettings>,
 ) {
     // Device-local storage is intentionally separate from exported AppSettings and account databases.
-    internal constructor(fileStorage: FileStorage) : this(
-        DataStoreFactory.create(
-            storage = createDataStoreStorage("proxy_settings.pb", protobufSerializer(ProxySettings()), fileStorage),
-        ),
-    )
+    internal constructor(appDataStore: AppDataStore) : this(appDataStore.proxySettingsStore)
 
     private val mutex = Mutex()
     public val settings: Flow<ProxySettings> = store.data

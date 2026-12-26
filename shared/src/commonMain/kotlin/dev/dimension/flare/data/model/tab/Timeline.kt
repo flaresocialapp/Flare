@@ -585,6 +585,8 @@ public data class TimelineSpec<T : TimelineSpec.Data>(
             ProtoBuf.decodeFromHexString(serializer, encodedData)
         }
 
+    internal fun reencodeAsJson(encodedData: String): String = JSON.encodeToString(serializer, decode(encodedData))
+
     public interface Data
 
     public interface AccountData : Data {
@@ -796,6 +798,33 @@ internal class TimelineResolver(
                     }
                 }
             }
+
+    internal fun upgradeLegacySourceData(slot: TimelineSlot): TimelineSlot =
+        when (val content = slot.content) {
+            is TimelineSlotContent.Source -> {
+                val source = content.source
+                if (source.data.trimStart().startsWith("{")) {
+                    slot
+                } else {
+                    val spec = specs[source.specId] ?: return slot
+                    val upgradedData = runCatching { spec.reencodeAsJson(source.data) }.getOrNull() ?: return slot
+                    if (upgradedData == source.data) {
+                        slot
+                    } else {
+                        slot.copy(content = content.copy(source = source.copy(data = upgradedData)))
+                    }
+                }
+            }
+
+            is TimelineSlotContent.Group -> {
+                val upgradedChildren = content.children.map(::upgradeLegacySourceData)
+                if (upgradedChildren == content.children) {
+                    slot
+                } else {
+                    slot.copy(content = content.copy(children = upgradedChildren))
+                }
+            }
+        }
 
     internal fun accountKeys(item: UiTimelineTabItem): Set<MicroBlogKey> =
         when (item) {

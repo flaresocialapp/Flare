@@ -56,12 +56,13 @@ class ImportedAccountProxyTest {
                     .setQueryCoroutineContext(Dispatchers.IO)
                     .build()
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            val proxy = ProxyRepository(storage)
+            val appData = AppDataStore(storage)
+            val proxy = ProxyRepository(appData)
             val accounts =
                 AccountRepository(
                     app,
                     scope,
-                    AppDataStore(storage),
+                    appData,
                     cache,
                     proxy,
                     testPlatformRegistry(),

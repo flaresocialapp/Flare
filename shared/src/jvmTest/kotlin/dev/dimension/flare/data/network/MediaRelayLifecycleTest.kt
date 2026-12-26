@@ -3,6 +3,7 @@ package dev.dimension.flare.data.network
 import com.sun.net.httpserver.HttpServer
 import dev.dimension.flare.createTestFileSystem
 import dev.dimension.flare.createTestRootPath
+import dev.dimension.flare.data.datastore.AppDataStore
 import dev.dimension.flare.data.io.OkioFileStorage
 import dev.dimension.flare.data.model.ProxyRef
 import dev.dimension.flare.data.repository.ProxyRepository
@@ -30,7 +31,7 @@ class MediaRelayLifecycleTest {
     fun returningToForegroundReopensRelayWithFreshSources(): Unit =
         runBlocking {
             val root = createTestRootPath()
-            val repository = ProxyRepository(OkioFileStorage(createTestFileSystem(), root))
+            val repository = ProxyRepository(AppDataStore(OkioFileStorage(createTestFileSystem(), root)))
             val upstream = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
             upstream.createContext("/video.mp4") { exchange ->
                 exchange.use {

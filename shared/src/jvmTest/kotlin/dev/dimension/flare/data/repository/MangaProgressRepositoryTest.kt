@@ -62,7 +62,7 @@ class MangaProgressRepositoryTest {
             val registry = PlatformRegistry(runtimeData)
             var now = 1_000L
             val progressRepository = MangaProgressRepository(cacheDatabase) { now }
-            val proxyRepository = ProxyRepository(fileStorage)
+            val proxyRepository = ProxyRepository(appDataStore)
             val draftRepository = DraftRepository(appDatabase, DraftMediaStore(fileStorage))
             val accountRepository =
                 AccountRepository(
@@ -362,7 +362,7 @@ class MangaProgressRepositoryTest {
                     .build()
             val runtimeData = testPlatformRuntimeData()
             val registry = PlatformRegistry(runtimeData)
-            val proxyRepository = ProxyRepository(fileStorage)
+            val proxyRepository = ProxyRepository(appDataStore)
             val draftRepository = DraftRepository(appDatabase, DraftMediaStore(fileStorage))
             val accountRepository =
                 AccountRepository(

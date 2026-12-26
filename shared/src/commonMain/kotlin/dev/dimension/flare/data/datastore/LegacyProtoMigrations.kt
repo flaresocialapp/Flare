@@ -2,10 +2,10 @@ package dev.dimension.flare.data.datastore
 
 import androidx.datastore.core.DataMigration
 import dev.dimension.flare.data.datastore.model.AccountSelectionPreferences
-import dev.dimension.flare.data.datastore.model.AppSettings
 import dev.dimension.flare.data.datastore.model.ComposeConfigData
 import dev.dimension.flare.data.datastore.model.HomeTimelinePreferences
 import dev.dimension.flare.data.datastore.model.PlatformOAuthPendingData
+import dev.dimension.flare.data.datastore.toml.AppSettingsSectionCodec
 import dev.dimension.flare.data.datastore.toml.AppearanceSectionCodec
 import dev.dimension.flare.data.datastore.toml.ProxySettingsSectionCodec
 import dev.dimension.flare.data.datastore.toml.SectionCodec
@@ -34,24 +34,12 @@ private const val DEFAULT_SCHEMA_VERSION = 1L
 internal class SettingsLegacyMigration(
     private val bridge: LegacyDataStoreBridge,
 ) : DataMigration<TomlDocument> {
-    private val appCodec = StandardSectionCodec("app", AppSettings.serializer()) { AppSettings() }
-
     override suspend fun shouldMigrate(currentData: TomlDocument): Boolean = WATCHED_FILES.any { bridge.exists(it) }
 
     override suspend fun migrate(currentData: TomlDocument): TomlDocument {
         val merged = currentData.root.toMutableMap()
 
-        if (!merged.hasPopulatedSection(appCodec.sectionKey)) {
-            decodeLegacy<AppSettings>(bridge, APP_SETTINGS_FILE)?.let { app ->
-                val encoded =
-                    appCodec
-                        .encodeAndMerge(existing = null, value = app)
-                        .stripDeprecatedAiConfigTombstones()
-                if (encoded.isNotEmpty()) {
-                    merged[appCodec.sectionKey] = encoded
-                }
-            }
-        }
+        merged.migrateSection(bridge, APP_SETTINGS_FILE, AppSettingsSectionCodec)
 
         if (!merged.hasPopulatedSection(AppearanceSectionCodec.sectionKey)) {
             val appearanceBag =
@@ -88,19 +76,6 @@ internal class SettingsLegacyMigration(
         }
     }
 
-    private fun JsonObject.stripDeprecatedAiConfigTombstones(): JsonObject {
-        val aiConfig = this[AI_CONFIG_KEY] as? JsonObject ?: return this
-        val cleanedAiConfig = aiConfig.filterKeys { it !in DEPRECATED_AI_CONFIG_KEYS }
-        if (cleanedAiConfig.size == aiConfig.size) return this
-        val updated = toMutableMap()
-        if (cleanedAiConfig.isEmpty()) {
-            updated.remove(AI_CONFIG_KEY)
-        } else {
-            updated[AI_CONFIG_KEY] = JsonObject(cleanedAiConfig)
-        }
-        return JsonObject(updated)
-    }
-
     private companion object {
         private const val APP_SETTINGS_FILE = "app_settings.pb"
         private const val APPEARANCE_BAG_FILE = "appearance_bag.pb"
@@ -109,8 +84,6 @@ internal class SettingsLegacyMigration(
         private const val TAB_SETTINGS_V1_FILE = "tab_settings.pb"
         private const val PROXY_SETTINGS_FILE = "proxy_settings.pb"
         private const val FLARE_CONFIG_FILE = "flare_config.pb"
-        private const val AI_CONFIG_KEY = "aiConfig"
-        private val DEPRECATED_AI_CONFIG_KEYS = setOf("translation", "preTranslation")
 
         private val WATCHED_FILES =
             listOf(

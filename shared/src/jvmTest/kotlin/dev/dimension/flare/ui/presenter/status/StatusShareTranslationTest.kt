@@ -701,7 +701,7 @@ class StatusShareTranslationTest {
                 scope,
                 appData,
                 cache,
-                ProxyRepository(storage),
+                ProxyRepository(appData),
                 registry,
                 DraftRepository(app, DraftMediaStore(InMemoryFileStorage())),
             )

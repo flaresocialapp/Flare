@@ -167,7 +167,7 @@ class SearchProfileHistoryRepositoryTest {
                     coroutineScope = backgroundScope,
                     appDataStore = appDataStore,
                     cacheDatabase = cacheDatabase,
-                    proxyRepository = ProxyRepository(fileStorage),
+                    proxyRepository = ProxyRepository(appDataStore),
                     platformRegistry = registry,
                     draftRepository = DraftRepository(appDatabase, DraftMediaStore(fileStorage)),
                 )

@@ -1,6 +1,7 @@
 package dev.dimension.flare.data.datastore.toml
 
 import dev.dimension.flare.data.database.app.model.SubscriptionType
+import dev.dimension.flare.data.datastore.model.AppSettings
 import dev.dimension.flare.data.datasource.microblog.PostActionFamily
 import dev.dimension.flare.data.datasource.microblog.PostActionLayoutConfig
 import dev.dimension.flare.data.model.AllRssTimelineTabItem
@@ -483,5 +484,35 @@ class SectionCodecsTest {
             StandardSectionCodec("proxy", ProxySettings.serializer()) { ProxySettings() }
                 .decode(reparsed[ProxySettingsSectionCodec.sectionKey])
         assertEquals(ProxyPolicy(ProxyMode.SYSTEM), rawDecoded.global)
+    }
+
+    @Test
+    fun appSettingsSectionCodecStripsDeprecatedAiConfigTombstonesAndPrunesEmptyAiConfig() {
+        val existingOnlyTombstones =
+            buildJsonObject {
+                putJsonObject("aiConfig") {
+                    put("translation", true)
+                    put("preTranslation", true)
+                }
+                put("future_flag", true)
+            }
+        val pruned = AppSettingsSectionCodec.encodeAndMerge(existingOnlyTombstones, AppSettings(language = "ja"))
+        assertFalse("aiConfig" in pruned)
+        assertEquals(JsonPrimitive(true), pruned["future_flag"])
+        assertEquals(JsonPrimitive("ja"), pruned["language"])
+
+        val existingMixed =
+            buildJsonObject {
+                putJsonObject("aiConfig") {
+                    put("translation", true)
+                    put("preTranslation", true)
+                    put("tldr", true)
+                }
+            }
+        val keptActive = AppSettingsSectionCodec.encodeAndMerge(existingMixed, AppSettings(aiConfig = AppSettings.AiConfig(tldr = true)))
+        val aiConfig = assertNotNull(keptActive["aiConfig"]?.jsonObject)
+        assertEquals(JsonPrimitive(true), aiConfig["tldr"])
+        assertFalse("translation" in aiConfig)
+        assertFalse("preTranslation" in aiConfig)
     }
 }

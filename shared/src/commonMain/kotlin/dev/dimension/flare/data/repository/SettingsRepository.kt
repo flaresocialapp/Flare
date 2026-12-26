@@ -2,12 +2,8 @@ package dev.dimension.flare.data.repository
 
 import androidx.compose.runtime.Stable
 import androidx.datastore.core.DataStore
-import androidx.datastore.core.DataStoreFactory
-import androidx.datastore.core.okio.OkioSerializer
-import dev.dimension.flare.common.protobufSerializer
 import dev.dimension.flare.data.database.cache.CacheDatabase
 import dev.dimension.flare.data.datastore.AppDataStore
-import dev.dimension.flare.data.datastore.createDataStoreStorage
 import dev.dimension.flare.data.datastore.model.AppSettings
 import dev.dimension.flare.data.datastore.model.HomeTimelinePreferences
 import dev.dimension.flare.data.io.FileStorage
@@ -19,7 +15,6 @@ import dev.dimension.flare.data.model.appearance.AppearancePatch
 import dev.dimension.flare.data.model.appearance.GlobalAppearance
 import dev.dimension.flare.data.model.appearance.PostLineSpacing
 import dev.dimension.flare.data.model.appearance.TimelineAppearance
-import dev.dimension.flare.data.model.appearance.migrateAppearanceV1ToV2
 import dev.dimension.flare.data.model.appearance.toBag
 import dev.dimension.flare.data.model.appearance.toGlobalAppearance
 import dev.dimension.flare.data.model.appearance.toPatch
@@ -31,7 +26,6 @@ import dev.dimension.flare.data.model.tab.TimelineSlotContent
 import dev.dimension.flare.data.model.tab.UiTimelineTabItem
 import dev.dimension.flare.data.model.tab.findById
 import dev.dimension.flare.data.model.tab.isSystemHomeMixedTimeline
-import dev.dimension.flare.data.model.tab.migrateTabSettingsV1ToV2
 import dev.dimension.flare.data.model.tab.withSystemHomeMixedTimelineEnabled
 import dev.dimension.flare.di.koinInject
 import kotlinx.coroutines.CancellationException
@@ -60,11 +54,8 @@ public class SettingsRepository internal constructor(
     private val timelineResolver: TimelineResolver,
     private val cacheDatabase: CacheDatabase,
 ) {
-    private val appearanceBagStore by lazy {
-        createDataStore(
-            name = "appearance_bag.pb",
-            serializer = protobufSerializer(AppearanceBag()),
-        )
+    private val appearanceBagStore: DataStore<AppearanceBag> by lazy {
+        appDataStore.appearanceBagStore
     }
 
     private val appearanceMigrationMutex = Mutex()
@@ -108,7 +99,7 @@ public class SettingsRepository internal constructor(
         if (appearanceMigrationCompleted) return
         appearanceMigrationMutex.withLock {
             if (appearanceMigrationCompleted) return
-            migrateAppearanceV1ToV2(fileStorage, appearanceBagStore)
+            appearanceBagStore.data.first()
             appearanceMigrationCompleted = true
         }
     }
@@ -176,11 +167,8 @@ public class SettingsRepository internal constructor(
 //        tabSettingsStore.updateData(block)
 //    }
 
-    private val tabSettingsV2Store by lazy {
-        createDataStore(
-            name = "tab_settings_v2.pb",
-            serializer = protobufSerializer(TabSettingsV2()),
-        )
+    private val tabSettingsV2Store: DataStore<TabSettingsV2> by lazy {
+        appDataStore.tabSettingsV2Store
     }
 
     internal val tabSettingsV2: Flow<TabSettingsV2> by lazy {
@@ -259,10 +247,14 @@ public class SettingsRepository internal constructor(
         if (tabSettingsMigrationCompleted) return
         tabSettingsMigrationMutex.withLock {
             if (tabSettingsMigrationCompleted) return
-            migrateTabSettingsV1ToV2(
-                fileStorage = fileStorage,
-                tabSettingsV2Store = tabSettingsV2Store,
-            )
+            val current = tabSettingsV2Store.data.first()
+            val upgraded = current.homeSlots.map(timelineResolver::upgradeLegacySourceData)
+            if (upgraded != current.homeSlots) {
+                tabSettingsV2Store.updateData { latest ->
+                    val latestUpgraded = latest.homeSlots.map(timelineResolver::upgradeLegacySourceData)
+                    if (latestUpgraded == latest.homeSlots) latest else latest.copy(homeSlots = latestUpgraded)
+                }
+            }
             tabSettingsMigrationCompleted = true
         }
     }
@@ -284,19 +276,6 @@ public class SettingsRepository internal constructor(
             }
         }
     }
-
-    private inline fun <reified T> createDataStore(
-        name: String,
-        serializer: OkioSerializer<T>,
-    ): DataStore<T> =
-        DataStoreFactory.create(
-            storage =
-                createDataStoreStorage(
-                    name = name,
-                    serializer = serializer,
-                    fileStorage = fileStorage,
-                ),
-        )
 }
 
 private fun TimelineSlot.removeSource(sourceId: String): TimelineSlot? =

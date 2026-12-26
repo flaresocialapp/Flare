@@ -107,13 +107,14 @@ class LocalCacheMediaProxyTest {
                         .single()
                         .proxy,
                 )
+                val appData = AppDataStore(storage)
                 val accounts =
                     AccountRepository(
                         app,
                         scope,
-                        AppDataStore(storage),
+                        appData,
                         cache,
-                        ProxyRepository(storage),
+                        ProxyRepository(appData),
                         testPlatformRegistry(),
                         dev.dimension.flare.data.repository.DraftRepository(
                             app,

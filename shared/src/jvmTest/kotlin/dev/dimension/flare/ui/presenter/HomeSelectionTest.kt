@@ -88,7 +88,7 @@ class HomeSelectionTest {
                 val fs =
                     object : ForwardingFileSystem(createTestFileSystem()) {
                         override fun source(file: Path): Source {
-                            if (file.name == "home_timeline_preferences.pb") {
+                            if (file.name == "state.toml") {
                                 accesses++
                                 throw IOException("unreadable preferences")
                             }
@@ -123,7 +123,7 @@ class HomeSelectionTest {
                             appData,
                             cacheDb,
                             dev.dimension.flare.data.repository
-                                .ProxyRepository(storage),
+                                .ProxyRepository(appData),
                             testPlatformRegistry(),
                             dev.dimension.flare.data.repository.DraftRepository(
                                 appDb,

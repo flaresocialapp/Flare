@@ -396,13 +396,14 @@ class ColdStartWriterIsolationTest {
                         }
                     },
                 )
+                val appDataStore = AppDataStore(storage)
                 val accountRepository =
                     AccountRepository(
                         appDatabase = app,
                         coroutineScope = scope,
-                        appDataStore = AppDataStore(storage),
+                        appDataStore = appDataStore,
                         cacheDatabase = cache,
-                        proxyRepository = ProxyRepository(storage),
+                        proxyRepository = ProxyRepository(appDataStore),
                         platformRegistry = registry,
                         draftRepository = DraftRepository(app, DraftMediaStore(storage)),
                     )
@@ -914,13 +915,14 @@ class ColdStartWriterIsolationTest {
                             object : MicroblogDataSource by UnavailableMicroblogDataSource {}
                     },
                 )
+                val appDataStore = AppDataStore(storage)
                 val accountRepository =
                     AccountRepository(
                         appDatabase = appDb,
                         coroutineScope = scope,
-                        appDataStore = AppDataStore(storage),
+                        appDataStore = appDataStore,
                         cacheDatabase = cacheDb,
-                        proxyRepository = ProxyRepository(storage),
+                        proxyRepository = ProxyRepository(appDataStore),
                         platformRegistry = registry,
                         draftRepository = DraftRepository(appDb, DraftMediaStore(storage)),
                     )

@@ -1,6 +1,6 @@
 package dev.dimension.flare.di
 
-import dev.dimension.flare.data.io.FileStorage
+import dev.dimension.flare.data.datastore.AppDataStore
 import dev.dimension.flare.data.repository.ProxyRepository
 import org.koin.core.annotation.ComponentScan
 import org.koin.core.annotation.Configuration
@@ -14,5 +14,5 @@ import kotlin.native.HiddenFromObjC
 @ComponentScan("dev.dimension.flare")
 internal class SharedKoinModule {
     @Single
-    fun proxyRepository(fileStorage: FileStorage): ProxyRepository = ProxyRepository(fileStorage)
+    fun proxyRepository(appDataStore: AppDataStore): ProxyRepository = ProxyRepository(appDataStore)
 }

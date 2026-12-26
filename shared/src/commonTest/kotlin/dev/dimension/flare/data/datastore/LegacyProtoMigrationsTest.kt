@@ -9,7 +9,6 @@ import dev.dimension.flare.createTestRootPath
 import dev.dimension.flare.data.datastore.model.AccountSelectionPreferences
 import dev.dimension.flare.data.datastore.model.AppSettings
 import dev.dimension.flare.data.datastore.model.ComposeConfigData
-import dev.dimension.flare.data.datastore.model.FlareConfig
 import dev.dimension.flare.data.datastore.model.HomeTimelinePosition
 import dev.dimension.flare.data.datastore.model.HomeTimelinePreferences
 import dev.dimension.flare.data.datastore.model.PlatformOAuthPendingData
@@ -179,7 +178,7 @@ class LegacyProtoMigrationsTest {
             seedPb("appearance_bag.pb", ProtoBuf.encodeToByteArray(appearanceBag))
             seedPb("tab_settings_v2.pb", ProtoBuf.encodeToByteArray(tabSettings))
             seedPb("proxy_settings.pb", ProtoBuf.encodeToByteArray(proxySettings))
-            seedPb("flare_config.pb", ProtoBuf.encodeToByteArray(FlareConfig(serverUrl = "https://legacy.example")))
+            seedPb("flare_config.pb", ProtoBuf.encodeToByteArray(LegacyFlareConfig(serverUrl = "https://legacy.example")))
 
             val documentStore =
                 createDocumentStore(
@@ -665,6 +664,11 @@ class LegacyProtoMigrationsTest {
             assertFalse(rawToml.contains("preTranslation"))
             assertFalse(bridge.exists("app_settings.pb"))
         }
+
+    @Serializable
+    private data class LegacyFlareConfig(
+        val serverUrl: String = "https://api.flareapp.moe",
+    )
 
     @Serializable
     private data class LegacyAppSettingsWithTombstones(
