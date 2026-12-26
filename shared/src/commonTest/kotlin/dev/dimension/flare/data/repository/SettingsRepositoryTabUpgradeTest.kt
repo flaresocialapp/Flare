@@ -32,8 +32,11 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.encodeToByteArray
 import kotlinx.serialization.encodeToHexString
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.protobuf.ProtoBuf
 import okio.FileHandle
 import okio.FileMetadata
@@ -44,6 +47,7 @@ import okio.Source
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalSerializationApi::class)
@@ -163,8 +167,11 @@ class SettingsRepositoryTabUpgradeTest {
 
                 val rawSettingsToml = baseStorage.read(baseStorage.dataStoreFile("settings.toml")).decodeToString()
                 assertFalse(rawSettingsToml.contains(legacyHex), "Expected legacy hex ProtoBuf data to be upgraded")
-                assertTrue(rawSettingsToml.contains("accountKey"), "Expected structured TOML table for target.data")
-                assertTrue(rawSettingsToml.contains("alice"), "Expected upgraded target.data content in settings.toml")
+                val parsedSettingsToml = DefaultTomlCodec.parse(rawSettingsToml)
+                val targetData = assertIs<JsonObject>(tomlSlotTargetData(parsedSettingsToml, tabId))
+                val targetAccountKey = assertIs<JsonObject>(targetData["accountKey"])
+                assertEquals(JsonPrimitive("alice"), targetAccountKey["id"])
+                assertEquals(JsonPrimitive("example.social"), targetAccountKey["host"])
 
                 assertEquals(
                     savedPrefs,
@@ -225,20 +232,47 @@ class SettingsRepositoryTabUpgradeTest {
 
                 val rawSettingsToml = storage.read(storage.dataStoreFile("settings.toml")).decodeToString()
                 assertFalse(rawSettingsToml.contains(homeHex), "Built-in tab hex data should be upgraded")
-                assertTrue(rawSettingsToml.contains(pluginHex), "Unregistered plugin tab hex data must be preserved")
+                val parsedSettingsToml = DefaultTomlCodec.parse(rawSettingsToml)
+                val homeTargetData = assertIs<JsonObject>(tomlSlotTargetData(parsedSettingsToml, homeTabId))
+                val homeTargetAccountKey = assertIs<JsonObject>(homeTargetData["accountKey"])
+                assertEquals(JsonPrimitive("alice"), homeTargetAccountKey["id"])
+                assertEquals(JsonPrimitive("example.social"), homeTargetAccountKey["host"])
+                val pluginTargetData = assertIs<JsonPrimitive>(tomlSlotTargetData(parsedSettingsToml, "plugin-tab-1"))
+                assertTrue(pluginTargetData.isString, "Unregistered plugin tab data must remain a string")
+                assertEquals(pluginHex, pluginTargetData.content)
 
                 val persistedSlots = settingsRepository.tabSettingsV2.first().homeSlots
                 val upgradedHome = persistedSlots.first { it.id == homeTabId }
                 val preservedPlugin = persistedSlots.first { it.id == "plugin-tab-1" }
                 val homeContent = upgradedHome.content as dev.dimension.flare.data.model.tab.TimelineSlotContent.Source
                 val pluginContent = preservedPlugin.content as dev.dimension.flare.data.model.tab.TimelineSlotContent.Source
-                assertTrue(homeContent.source.data.trimStart().startsWith("{"))
+                assertTrue(
+                    homeContent.source.data
+                        .trimStart()
+                        .startsWith("{"),
+                )
                 assertEquals(pluginSource, pluginContent.source)
             } finally {
                 cacheDb.close()
                 deleteTestRootPath(root)
             }
         }
+
+    private fun tomlSlotTargetData(
+        document: JsonObject,
+        slotId: String,
+    ): JsonElement? {
+        val slots = assertIs<JsonArray>(document["tabs"]?.jsonObject?.get("homeSlots"))
+        val slot =
+            slots
+                .map { it.jsonObject }
+                .first { (it["id"] as? JsonPrimitive)?.content == slotId }
+        return slot["content"]
+            ?.jsonObject
+            ?.get("target")
+            ?.jsonObject
+            ?.get("data")
+    }
 
     private fun inMemoryCacheDatabase(): CacheDatabase =
         Room
