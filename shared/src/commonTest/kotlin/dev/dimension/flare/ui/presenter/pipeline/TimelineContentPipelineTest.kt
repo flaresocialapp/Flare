@@ -139,7 +139,7 @@ class TimelineContentPipelineTest {
                     mxgaSnapshot = MxgaSnapshot(),
                     platformRegistry = testPlatformRegistry(),
                 )
-            val gapActivity = MutableStateFlow<Map<String, LoadState>>(emptyMap())
+            val gapActivity = MutableStateFlow(GapInteractionState())
             val windowStage =
                 object : TimelineWindowStage<Unit> {
                     override val inputFlow: Flow<Unit> = flowOf(Unit)
@@ -191,7 +191,7 @@ class TimelineContentPipelineTest {
                 TimelineContentPipeline(
                     enricherHub = TimelineEnricherHub(listOf(pluginEnricher)),
                     translationStage = TranslationMaterializeStage(flowOf(translationOptions)),
-                    baseOverlayStages = listOf(GapInteractionStage(gapActivity) { _, _ -> }),
+                    baseOverlayStages = listOf(GapInteractionStage(gapActivity) { _, _, _ -> }),
                     filterStages = listOf(filterStage, GapPolicyFilterStage(flowOf(false))),
                     windowStages = listOf(windowStage),
                     itemTransformStages = listOf(transformStage),
@@ -366,16 +366,18 @@ class TimelineContentPipelineTest {
                     nextKey = "cursor-b",
                 )
             val post = createSamplePost(id = "post-1")
-            val gapActivity = MutableStateFlow<Map<String, LoadState>>(emptyMap())
-            val activated = mutableListOf<String>()
+            val tokenA = Any()
+            val tokenB = Any()
+            val gapState = MutableStateFlow(GapInteractionState(activationToken = tokenA))
+            val activated = mutableListOf<Pair<String, Any?>>()
             val pipeline =
                 TimelineContentPipeline(
                     enricherHub = TimelineEnricherHub(emptyList()),
                     baseOverlayStages =
                         listOf(
-                            GapInteractionStage(gapActivity) { gap, onInserted ->
-                                activated.add(gap.statusKey.id)
-                                onInserted(listOf("inserted"))
+                            GapInteractionStage(gapState) { gap, token, onInserted ->
+                                activated.add(gap.statusKey.id to token)
+                                onInserted(if (token === tokenB) listOf("inserted") else emptyList())
                             },
                         ),
                 )
@@ -392,15 +394,33 @@ class TimelineContentPipelineTest {
                 }
 
             val first = emissions.single().entries.map { it.item }
-            gapActivity.value = mapOf(gapA.stableItemKey to LoadState.Loading)
+            gapState.value =
+                GapInteractionState(
+                    activity = mapOf(gapA.stableItemKey to LoadState.Loading),
+                    activationToken = tokenA,
+                )
 
             val second = emissions.last().entries.map { it.item }
             assertEquals(true, (second[0] as UiTimelineV2.Gap).loading)
             assertEquals(false, (second[1] as UiTimelineV2.Gap).loading)
             assertSame(first[1], second[1])
             assertSame(first[2], second[2])
-            (second[0] as UiTimelineV2.Gap).onActivate?.invoke {}
-            assertEquals(listOf("gap-a"), activated)
+
+            gapState.value =
+                GapInteractionState(
+                    activity = emptyMap(),
+                    activationToken = tokenB,
+                )
+            val third = emissions.last().entries.map { it.item }
+            assertSame(second[2], third[2])
+
+            val staleInserted = mutableListOf<List<String>>()
+            (second[0] as UiTimelineV2.Gap).onActivate?.invoke { staleInserted.add(it) }
+            val currentInserted = mutableListOf<List<String>>()
+            (third[0] as UiTimelineV2.Gap).onActivate?.invoke { currentInserted.add(it) }
+            assertEquals(listOf<Pair<String, Any?>>("gap-a" to tokenA, "gap-a" to tokenB), activated)
+            assertEquals(listOf(emptyList<String>()), staleInserted)
+            assertEquals(listOf(listOf("inserted")), currentInserted)
             job.cancel()
         }
 

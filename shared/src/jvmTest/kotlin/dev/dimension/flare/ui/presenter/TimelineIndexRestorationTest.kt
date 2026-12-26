@@ -369,9 +369,9 @@ class TimelineIndexRestorationTest {
                 )
             if (filterLeadingTwo) {
                 val readyList = ready.listState as dev.dimension.flare.common.PagingState.Success
-                val readyKeys = (0 until readyList.itemCount).mapNotNull { readyList.peek(it)?.stableItemKey }
-                assertTrue(oldPosts[0].stableItemKey !in readyKeys, "Expected leading post 0 to be filtered out")
-                assertTrue(oldPosts[1].stableItemKey !in readyKeys, "Expected leading post 1 to be filtered out")
+                val readyStatusKeys = (0 until readyList.itemCount).mapNotNull { readyList.peek(it)?.statusKey }
+                assertTrue(oldPosts[0].statusKey !in readyStatusKeys, "Expected leading post 0 to be filtered out")
+                assertTrue(oldPosts[1].statusKey !in readyStatusKeys, "Expected leading post 1 to be filtered out")
             }
             // Simulate iOS: read items with peek() only, without calling listState[index].
             withContext(Dispatchers.Main) { ready.reading?.restorationFinished() }
@@ -398,8 +398,18 @@ class TimelineIndexRestorationTest {
                 "Large prepend refresh must retain saved post $savedKey, keys=$keys",
             )
             if (filterLeadingTwo) {
-                assertTrue(oldPosts[0].stableItemKey !in keys, "Expected leading post 0 to remain filtered out")
-                assertTrue(oldPosts[1].stableItemKey !in keys, "Expected leading post 1 to remain filtered out")
+                val statusKeys = (0 until list.itemCount).mapNotNull { list.peek(it)?.statusKey }
+                assertTrue(oldPosts[0].statusKey !in statusKeys, "Expected leading post 0 to remain filtered out")
+                assertTrue(oldPosts[1].statusKey !in statusKeys, "Expected leading post 1 to remain filtered out")
+                assertEquals(
+                    66,
+                    list.itemCount,
+                    "Expected raw-index-5 anchor refresh window (40 new + 1 gap + 25 old visible), got ${list.itemCount}",
+                )
+                assertTrue(
+                    post(53).statusKey in statusKeys,
+                    "Expected trailing post 53 from raw-index-5 anchor window (not presented-index-3 or index-0), got ${statusKeys.last()}",
+                )
             }
             assertTrue(list.itemCount >= 40 + 1 + presentedSavedIndex, "Expected extended window including gap and anchor")
         } finally {

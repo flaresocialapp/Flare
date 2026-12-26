@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 
 internal interface TimelinePagingController {
     val rawItems: PagingItems<TimelineRecord>
+    val autoAdvanceStopped: Boolean
 
     suspend fun refreshSuspend()
 

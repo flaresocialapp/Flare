@@ -5,6 +5,7 @@ package dev.dimension.flare.common
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,6 +51,9 @@ public class PagingItems<T : Any> internal constructor(cached: PagingData<T>?) {
     internal var loadState: CombinedLoadStates by mutableStateOf(presenter.loadStateFlow.value ?: initialLoadStates)
         private set
 
+    internal var currentGeneration: Long by mutableLongStateOf(0L)
+        private set
+
     init {
         presenter.addLoadStateListener { states ->
             loadState = states
@@ -66,6 +70,7 @@ public class PagingItems<T : Any> internal constructor(cached: PagingData<T>?) {
             try {
                 pages.collectLatest { data ->
                     generation++
+                    currentGeneration = generation
                     presentedRefresh = false
                     accessedInGeneration.store(false)
                     collecting = true

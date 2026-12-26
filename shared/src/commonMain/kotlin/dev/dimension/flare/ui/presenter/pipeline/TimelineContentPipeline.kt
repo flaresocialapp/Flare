@@ -552,8 +552,9 @@ internal class TimelinePipelineFactory(
         timelineTabItemId: String? = null,
         anchorGuard: AnchorGuard = AnchorGuard.None,
         gapActivity: StateFlow<Map<String, LoadState>>? = null,
+        gapActivationToken: StateFlow<Any?>? = null,
         gapEnabledFlow: Flow<Boolean> = flowOf(false),
-        onActivateGap: ((UiTimelineV2.Gap, (List<String>) -> Unit) -> Unit)? = null,
+        onActivateGap: ((UiTimelineV2.Gap, Any?, (List<String>) -> Unit) -> Unit)? = null,
         customItemTransform: (suspend (UiTimelineV2) -> UiTimelineV2)? = null,
         extraWindowStages: List<TimelineWindowStage<*>> = emptyList(),
         timelineProcessorService: TimelineProcessorService? = timelineProcessorServiceOrNull(),
@@ -580,7 +581,15 @@ internal class TimelinePipelineFactory(
             }
         val baseOverlayStages =
             if (profile.includeGapInteraction && gapActivity != null && onActivateGap != null) {
-                listOf(GapInteractionStage(gapActivity, onActivateGap))
+                val gapStateFlow =
+                    if (gapActivationToken != null) {
+                        combine(gapActivity, gapActivationToken) { activity, token ->
+                            GapInteractionState(activity = activity, activationToken = token)
+                        }
+                    } else {
+                        gapActivity.map { activity -> GapInteractionState(activity = activity, activationToken = null) }
+                    }
+                listOf(GapInteractionStage(gapStateFlow, onActivateGap))
             } else {
                 emptyList()
             }

@@ -68,31 +68,49 @@ internal class TranslationMaterializeStage(
         }
 }
 
+internal data class GapInteractionState(
+    val activity: Map<String, LoadState> = emptyMap(),
+    val activationToken: Any? = null,
+)
+
 internal class GapInteractionStage(
-    override val inputFlow: Flow<Map<String, LoadState>>,
-    private val onActivateGap: (UiTimelineV2.Gap, (List<String>) -> Unit) -> Unit,
-) : TimelineItemStage<Map<String, LoadState>> {
+    override val inputFlow: Flow<GapInteractionState>,
+    private val onActivateGap: (gap: UiTimelineV2.Gap, activationToken: Any?, onInserted: (List<String>) -> Unit) -> Unit,
+) : TimelineItemStage<GapInteractionState> {
     override fun inputKey(
         item: UiTimelineV2,
-        input: Map<String, LoadState>,
+        input: GapInteractionState,
     ): Any? =
         if (item !is UiTimelineV2.Gap) {
             Unit
         } else {
-            input[item.stableItemKey]
+            GapMemoKey(
+                state = input.activity[item.stableItemKey],
+                activationToken = input.activationToken,
+            )
         }
 
     override suspend fun apply(
         item: UiTimelineV2,
-        input: Map<String, LoadState>,
+        input: GapInteractionState,
     ): UiTimelineV2 {
         if (item !is UiTimelineV2.Gap) return item
-        val state = input[item.stableItemKey]
+        val state = input.activity[item.stableItemKey]
+        val token = input.activationToken
         return item.copy(
             loading = state is LoadState.Loading,
             failed = state is LoadState.Error,
-            onActivate = { onInserted -> onActivateGap(item, onInserted) },
+            onActivate = { onInserted -> onActivateGap(item, token, onInserted) },
         )
+    }
+
+    private class GapMemoKey(
+        val state: LoadState?,
+        val activationToken: Any?,
+    ) {
+        override fun equals(other: Any?): Boolean = other is GapMemoKey && state == other.state && activationToken === other.activationToken
+
+        override fun hashCode(): Int = 31 * (state?.hashCode() ?: 0) + (activationToken?.hashCode() ?: 0)
     }
 }
 

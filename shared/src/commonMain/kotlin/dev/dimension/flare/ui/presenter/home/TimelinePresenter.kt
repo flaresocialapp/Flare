@@ -66,6 +66,7 @@ import dev.dimension.flare.ui.presenter.pipeline.AnchorGuard
 import dev.dimension.flare.ui.presenter.pipeline.AutoAdvanceTracker
 import dev.dimension.flare.ui.presenter.pipeline.GapController
 import dev.dimension.flare.ui.presenter.pipeline.ItemAccessObserverEnricher
+import dev.dimension.flare.ui.presenter.pipeline.PreTranslationEnricher
 import dev.dimension.flare.ui.presenter.pipeline.ProcessedTimelineSnapshot
 import dev.dimension.flare.ui.presenter.pipeline.RawPagingSnapshot
 import dev.dimension.flare.ui.presenter.pipeline.TimelineContentPipeline
@@ -103,8 +104,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.core.error.InstanceCreationException
 import org.koin.core.error.NoDefinitionFoundException
-import kotlin.concurrent.atomics.AtomicLong
-import kotlin.concurrent.atomics.incrementAndFetch
 
 public class TimelinePresenterOptions(
     public val allowLongTextTranslationDisplay: (RemoteLoader<UiTimelineV2>) -> Boolean = { false },
@@ -163,7 +162,6 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
     private val homeMediator = MutableStateFlow<GapLoader?>(null)
     private val startupRefresh = MutableStateFlow(false)
     private val itemAccessEnricher = ItemAccessObserverEnricher()
-    private val generationCounter = AtomicLong(0L)
     internal var sourceActive: Flow<Boolean> = flowOf(true)
     internal var sourceAccounts: Set<MicroBlogKey> = emptySet()
 
@@ -225,7 +223,6 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
         pipeline: TimelineContentPipeline,
         gapController: GapController,
         autoAdvanceTracker: AutoAdvanceTracker,
-        rawGeneration: MutableStateFlow<Long>,
     ): Flow<PagingData<TimelineRecord>> =
         loader
             .combine(rememberPositionFlow) { source, enabled -> source to enabled }
@@ -244,7 +241,6 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
                         homeMediator.value = null
                         startupRefresh.value = false
                         pipeline.enricherHub.onSourceReset()
-                        rawGeneration.value = generationCounter.incrementAndFetch()
                         val observer = remoteLoader as? ItemAccessObserver
                         try {
                             emitAll(
@@ -294,22 +290,21 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
                     timelineTabItemId = timelineTabItemId,
                     anchorGuard = AnchorGuard(::keepContextAnchor),
                     gapActivity = gapController.activity,
+                    gapActivationToken = homeMediator,
                     gapEnabledFlow = positionEnabledFlow,
-                    onActivateGap = { gap, onInserted -> gapController.activate(gap, homeMediator.value, onInserted) },
+                    onActivateGap = { gap, token, onInserted -> gapController.activate(gap, token as? GapLoader, onInserted) },
                     customItemTransform = ::transform,
                     timelineProcessorService = timelineProcessorService,
                     accessObserverEnricher = itemAccessEnricher,
                 )
             }
-        val rawGeneration = remember(this) { MutableStateFlow(0L) }
         val rawFlow =
-            remember(this, pipeline, gapController, autoAdvanceTracker, rawGeneration) {
+            remember(this, pipeline, gapController, autoAdvanceTracker) {
                 createRawFlow(
                     rememberPositionFlow = positionEnabledFlow,
                     pipeline = pipeline,
                     gapController = gapController,
                     autoAdvanceTracker = autoAdvanceTracker,
-                    rawGeneration = rawGeneration,
                 )
             }
         val rawItems = rawFlow.collectAsPagingItems()
@@ -322,7 +317,6 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
             remember(this) {
                 contextMediator.flatMapLatest { it?.loadStates ?: flowOf(null) }
             }.collectAsState(null)
-        val sourceGenerationState = rawGeneration.collectAsState()
         LaunchedEffect(rawItems) {
             contextMediator.collectLatest { mediator ->
                 mediator?.retryWhenReady(snapshotFlow { rawItems.loadState.mediator }, rawItems::retry)
@@ -331,7 +325,7 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
         val initialSnapshot =
             remember(rawItems) {
                 ProcessedTimelineSnapshot(
-                    sourceGeneration = rawGeneration.value,
+                    sourceGeneration = rawItems.currentGeneration,
                     entries = persistentListOf(),
                     rawSnapshotRef = rawItems.itemSnapshotList,
                     loadState = rawItems.loadState,
@@ -345,7 +339,7 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
                     rawSnapshots =
                         snapshotFlow {
                             RawPagingSnapshot(
-                                sourceGeneration = sourceGenerationState.value,
+                                sourceGeneration = rawItems.currentGeneration,
                                 items = rawItems.itemSnapshotList,
                                 loadState = rawItems.loadState,
                                 contextLoadStates = contextLoadStatesState.value,
@@ -366,11 +360,16 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
             }
         }
         val controller =
-            remember(rawItems, processedSnapshots, pipeline) {
+            remember(rawItems, processedSnapshots, pipeline, autoAdvanceTracker) {
                 object : TimelinePagingController {
                     override val rawItems: PagingItems<TimelineRecord> = rawItems
 
+                    override val autoAdvanceStopped: Boolean
+                        get() = autoAdvanceTracker.isNoGrowthStopped(processedSnapshots.value ?: initialSnapshot)
+
                     override suspend fun refreshSuspend() {
+                        pipeline.enricherHub.onRefreshRequested()
+                        autoAdvanceTracker.reset()
                         awaitProcessedRefresh(rawItems, processedSnapshots)
                     }
 
@@ -444,15 +443,11 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
         DisposableEffect(reading) {
             onDispose { reading?.savePosition() }
         }
-        val autoAdvanceStopped =
-            remember(processedSnapshot, session.autoAdvanceTracker) {
-                session.autoAdvanceTracker.isNoGrowthStopped(processedSnapshot)
-            }
         val listState =
             processedSnapshot.toPagingState(
                 rawItems = rawItems,
                 prefetchDistance = pagingConfig.prefetchDistance,
-                autoAdvanceStopped = autoAdvanceStopped,
+                autoAdvanceStopped = session.controller.autoAdvanceStopped,
                 onRefreshSuspend = session.controller::refreshSuspend,
                 onRetry = session.controller::retry,
                 onItemAccessed = session.controller::onItemAccessed,
@@ -498,8 +493,6 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
             }
 
             override suspend fun refresh() {
-                session.pipeline.enricherHub.onRefreshRequested()
-                session.autoAdvanceTracker.reset()
                 listState
                     .onSuccess {
                         reading?.let { activeReading ->
@@ -510,8 +503,12 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
                         }
                         refreshSuspend()
                     }.onEmpty {
+                        session.pipeline.enricherHub.onRefreshRequested()
+                        session.autoAdvanceTracker.reset()
                         refresh()
                     }.onError {
+                        session.pipeline.enricherHub.onRefreshRequested()
+                        session.autoAdvanceTracker.reset()
                         onRetry()
                     }
             }
@@ -582,7 +579,7 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
                                 remoteLoader = loader,
                                 rememberPosition = false,
                                 scope = this,
-                                enricherHub = TimelineEnricherHub(emptyList()),
+                                enricherHub = TimelineEnricherHub(listOf(PreTranslationEnricher(preTranslationService))),
                             ).flatMapLatest { pagingData ->
                                 translationStage.inputFlow.map { options ->
                                     withContext(PlatformDispatchers.IO) {
