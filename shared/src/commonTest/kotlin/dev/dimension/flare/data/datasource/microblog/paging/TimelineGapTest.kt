@@ -1707,7 +1707,7 @@ class TimelineGapTest : RobolectricTest() {
                     old,
                     loader.pagingKey,
                     old.mapIndexed { index, item ->
-                        (loader as? SortIdProvider)?.sortId(item)?.times(2) ?: index * 1_000_000L
+                        (loader as? MixedSyncSource)?.sortId(item)?.times(2) ?: index * 1_000_000L
                     },
                 ),
             )

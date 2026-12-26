@@ -1,10 +1,7 @@
 package dev.dimension.flare.ui.presenter.home
 
-import dev.dimension.flare.data.database.cache.CacheDatabase
-import dev.dimension.flare.data.datasource.microblog.MixedRemoteMediator
-import dev.dimension.flare.data.datasource.microblog.paging.CacheableRemoteLoader
 import dev.dimension.flare.data.datasource.microblog.paging.RemoteLoader
-import dev.dimension.flare.data.datasource.microblog.paging.notSupported
+import dev.dimension.flare.data.model.tab.MixedTimelineLoaderFactory
 import dev.dimension.flare.data.model.tab.TimelineMergePolicy
 import dev.dimension.flare.data.model.tab.TimelineResolver
 import dev.dimension.flare.data.model.tab.UiGroupTimelineTabItem
@@ -39,7 +36,6 @@ public class MixedTimelinePresenter(
         fallbackMergePolicy = mergePolicy,
     )
 
-    private val database: CacheDatabase by koinInject()
     private val settingsRepository: SettingsRepository by koinInject()
     private val timelineResolver: TimelineResolver by koinInject()
 
@@ -82,15 +78,7 @@ public class MixedTimelinePresenter(
     override val loader: Flow<RemoteLoader<UiTimelineV2>>
         get() =
             combine(subTimelineLoadersFlow, mergePolicyFlow) { loaders, mergePolicy ->
-                if (loaders.isEmpty()) {
-                    notSupported()
-                } else {
-                    MixedRemoteMediator(
-                        database = database,
-                        mediators = loaders.filterIsInstance<CacheableRemoteLoader<UiTimelineV2>>(),
-                        mergePolicy = mergePolicy,
-                    )
-                }
+                MixedTimelineLoaderFactory.create(loaders, mergePolicy)
             }
 }
 
@@ -101,7 +89,6 @@ public class SystemHomeMixedTimelinePresenter(
 ) : TimelinePresenter(tabId = id, isHomeTimeline = isHomeTimeline) {
     private val groupId = id
 
-    private val database: CacheDatabase by koinInject()
     private val settingsRepository: SettingsRepository by koinInject()
     private val timelineResolver: TimelineResolver by koinInject()
 
@@ -138,15 +125,7 @@ public class SystemHomeMixedTimelinePresenter(
     override val loader: Flow<RemoteLoader<UiTimelineV2>>
         get() =
             combine(subTimelineLoadersFlow, mergePolicyFlow) { loaders, mergePolicy ->
-                if (loaders.isEmpty()) {
-                    notSupported()
-                } else {
-                    MixedRemoteMediator(
-                        database = database,
-                        mediators = loaders.filterIsInstance<CacheableRemoteLoader<UiTimelineV2>>(),
-                        mergePolicy = mergePolicy,
-                    )
-                }
+                MixedTimelineLoaderFactory.create(loaders, mergePolicy)
             }
 }
 

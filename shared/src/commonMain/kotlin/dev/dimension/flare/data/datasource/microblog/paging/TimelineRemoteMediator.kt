@@ -16,7 +16,6 @@ import dev.dimension.flare.data.database.cache.model.DbPagingTimeline
 import dev.dimension.flare.data.database.cache.model.DbPagingTimelineWithStatus
 import dev.dimension.flare.data.database.cache.model.DbStatus
 import dev.dimension.flare.data.database.cache.model.preTranslationStatuses
-import dev.dimension.flare.data.datasource.microblog.MixedRemoteMediator
 import dev.dimension.flare.data.translation.NoopPreTranslationService
 import dev.dimension.flare.data.translation.PreTranslationService
 import dev.dimension.flare.model.AccountType
@@ -64,8 +63,8 @@ internal open class TimelineRemoteMediator(
     RemoteLoader<DbPagingTimelineWithStatus> {
     private var suppressInitialPrepend = false
     private var refreshSharedHomeOnPrepend = false
-    private val mixedPageLoader = (loader as? MixedRemoteMediator)?.pageLoader()
-    private val ordersByTime = mixedPageLoader?.ordersByTime == true
+    private val mixedSource: MixedSyncSource? = loader as? MixedSyncSource
+    private val ordersByTime = mixedSource?.ordersByTime == true
     private val cachedNextKey = AtomicReference<CachedNextKey?>(null)
 
     private data class CachedNextKey(
@@ -197,8 +196,8 @@ internal open class TimelineRemoteMediator(
                     if (dao.getPagingKeyMetadata(pagingKey) != before) return@connect false
                     val first = dao.getFirstRow(pagingKey)
                     val (gapNext, tailUpdates) =
-                        if (retainHistory == true && loadType == LoadType.REFRESH && first != null && loader is MixedRemoteMediator) {
-                            checkNotNull(mixedPageLoader).splitContinuation(result.nextKey, boundary.keys)
+                        if (retainHistory == true && loadType == LoadType.REFRESH && first != null && mixedSource != null) {
+                            mixedSource.splitContinuation(result.nextKey, boundary.keys)
                         } else {
                             result.nextKey to null
                         }
@@ -275,7 +274,7 @@ internal open class TimelineRemoteMediator(
                     )
                     beforeCommitInTransaction()
                     requestContext.ensureActive()
-                    if (mixedPageLoader != null && !keepNextKey) {
+                    if (mixedSource != null && !keepNextKey) {
                         nextKeyCache = dao.getPagingKeyMetadata(pagingKey)?.let { CachedNextKey(it, nextKey) }
                     }
                     true
@@ -304,21 +303,20 @@ internal open class TimelineRemoteMediator(
         var migratedTail: String? = null
         val result =
             try {
-                if (ordersByTime && loader is MixedRemoteMediator) {
-                    val pages = checkNotNull(mixedPageLoader)
-                    val pending = pages.drainPending(gap.nextKey)
-                    val (continuation, tail) = pages.splitContinuation(pending.nextKey, gap.lowerBound.keys)
+                if (ordersByTime && mixedSource != null) {
+                    val pending = mixedSource.drainPendingSync(gap.nextKey)
+                    val (continuation, tail) = mixedSource.splitContinuation(pending.nextKey, gap.lowerBound.keys)
                     migratedTail = tail
                     val loaded =
                         continuation?.let {
                             fetchPage(pageSize, PagingRequest.Append(it), gap.lowerBound, checkCachedItems = true)
-                        } ?: PagingResult()
+                        } ?: SyncFetchResult()
                     loaded.copy(
                         data = (pending.data + loaded.data).distinctBy { it.stableItemKey },
                         sourceHeads = loaded.sourceHeads + pending.sourceHeads,
                     )
                 } else if (hasJoinedSingleSourceGap(gap, gapRow._id)) {
-                    PagingResult()
+                    SyncFetchResult()
                 } else {
                     fetchPage(pageSize, PagingRequest.Append(gap.nextKey), gap.lowerBound, checkCachedItems = true)
                 }
@@ -345,14 +343,14 @@ internal open class TimelineRemoteMediator(
                         ?.content as? UiTimelineV2.Gap ?: return@connect false
                 if (current.revision != gap.revision || current.nextKey != gap.nextKey) return@connect false
                 val (gapNext, tailUpdates) =
-                    if (loader is MixedRemoteMediator) {
-                        checkNotNull(mixedPageLoader).splitContinuation(result.nextKey, gap.lowerBound.keys)
+                    if (mixedSource != null) {
+                        mixedSource.splitContinuation(result.nextKey, gap.lowerBound.keys)
                     } else {
                         result.nextKey to null
                     }
                 val combinedTail =
-                    if (migratedTail != null && loader is MixedRemoteMediator) {
-                        checkNotNull(mixedPageLoader).mergeTailContinuation(migratedTail, tailUpdates)
+                    if (migratedTail != null && mixedSource != null) {
+                        mixedSource.mergeTailContinuation(migratedTail, tailUpdates)
                     } else {
                         tailUpdates
                     }
@@ -380,7 +378,12 @@ internal open class TimelineRemoteMediator(
                         saveToDatabase(
                             database,
                             listOf(
-                                nextRow.copy(timeline = nextRow.timeline.copy(sortId = checkNotNull(dao.getRow(pagingKey, row._id)).sortId)),
+                                nextRow.copy(
+                                    timeline =
+                                        nextRow.timeline.copy(
+                                            sortId = checkNotNull(dao.getRow(pagingKey, row._id)).sortId,
+                                        ),
+                                ),
                             ),
                         )
                     }
@@ -410,7 +413,7 @@ internal open class TimelineRemoteMediator(
         gap: UiTimelineV2.Gap,
         gapId: String,
     ): Boolean {
-        if (loader is MixedRemoteMediator || !loader.canJoinTimeline) return false
+        if (mixedSource != null || !loader.canJoinTimeline) return false
         val statusIds = gap.lowerBound[loader.pagingKey].orEmpty().mapNotNull(::boundaryStatusId)
         if (statusIds.isEmpty()) return false
         return database.withReadTransaction {
@@ -459,7 +462,7 @@ internal open class TimelineRemoteMediator(
         boundary: Map<String, List<String>>,
         checkCachedItems: Boolean,
         refreshWithoutGap: Set<String> = emptySet(),
-    ): PagingResult<UiTimelineV2> {
+    ): SyncFetchResult {
         val tailSortId =
             if (ordersByTime && checkCachedItems && request is PagingRequest.Refresh) {
                 database.pagingTimelineDao().getPreviousSortId(pagingKey, null)
@@ -467,47 +470,56 @@ internal open class TimelineRemoteMediator(
                 null
             }
         val result =
-            if (loader is MixedRemoteMediator) {
-                checkNotNull(mixedPageLoader).loadPage(
-                    pageSize,
-                    request,
-                    cachedItemKeys = { if (checkCachedItems) cachedItemKeys(it) else emptySet() },
-                    refreshWithoutGap = refreshWithoutGap,
-                    publishAll =
-                        checkCachedItems &&
-                            (request is PagingRequest.Append || boundary.isNotEmpty() || database.pagingTimelineDao().anyPaging(pagingKey)),
-                    boundary = boundary,
-                    // Keep older refresh posts buffered until ordinary pagination reaches them.
-                    canPublish = { tailSortId == null || checkNotNull(homeSortId(it)) <= tailSortId },
+            if (mixedSource != null) {
+                mixedSource.fetchSyncPage(
+                    pageSize = pageSize,
+                    request = request,
+                    options =
+                        MixedFetchOptions(
+                            cachedItemKeys = { if (checkCachedItems) cachedItemKeys(it) else emptySet() },
+                            refreshWithoutGap = refreshWithoutGap,
+                            publishAll =
+                                checkCachedItems &&
+                                    (
+                                        request is PagingRequest.Append ||
+                                            boundary.isNotEmpty() ||
+                                            database.pagingTimelineDao().anyPaging(pagingKey)
+                                    ),
+                            boundary = boundary,
+                            // Keep older refresh posts buffered until ordinary pagination reaches them.
+                            canPublish = { tailSortId == null || checkNotNull(homeSortId(it)) <= tailSortId },
+                        ),
                 )
             } else {
-                loader.load(pageSize, request).let { response ->
-                    val join =
-                        if (loader.canJoinTimeline) {
-                            response.data.indexOfFirst { it.stableItemKey in boundary[loader.pagingKey].orEmpty() }
-                        } else {
-                            -1
-                        }
-                    val pageIsCached =
-                        checkCachedItems && request is PagingRequest.Append && join < 0 && loader.pagingKey !in refreshWithoutGap &&
-                            response.nextKey != null && response.data.isNotEmpty() &&
-                            response.continuationFailure == null && response.sourceFailures.isEmpty() &&
-                            cachedItemKeys(response.data).containsAll(response.data.map { it.stableItemKey })
-                    val data = if (join >= 0 && request is PagingRequest.Append) response.data.take(join + 1) else response.data
-                    response.copy(
-                        data = data,
-                        nextKey = if (join >= 0 || pageIsCached || loader.pagingKey in refreshWithoutGap) null else response.nextKey,
-                        sourceHeads = mapOf(loader.pagingKey to data.map { it.stableItemKey }),
-                        refreshedSources =
-                            if (request is PagingRequest.Refresh && loader.refreshGapOncePerSession &&
-                                response.continuationFailure == null && response.sourceFailures.isEmpty()
-                            ) {
-                                setOf(loader.pagingKey)
+                loader
+                    .load(pageSize, request)
+                    .let { response ->
+                        val join =
+                            if (loader.canJoinTimeline) {
+                                response.data.indexOfFirst { it.stableItemKey in boundary[loader.pagingKey].orEmpty() }
                             } else {
-                                emptySet()
-                            },
-                    )
-                }
+                                -1
+                            }
+                        val pageIsCached =
+                            checkCachedItems && request is PagingRequest.Append && join < 0 && loader.pagingKey !in refreshWithoutGap &&
+                                response.nextKey != null && response.data.isNotEmpty() &&
+                                response.continuationFailure == null && response.sourceFailures.isEmpty() &&
+                                cachedItemKeys(response.data).containsAll(response.data.map { it.stableItemKey })
+                        val data = if (join >= 0 && request is PagingRequest.Append) response.data.take(join + 1) else response.data
+                        response.copy(
+                            data = data,
+                            nextKey = if (join >= 0 || pageIsCached || loader.pagingKey in refreshWithoutGap) null else response.nextKey,
+                            sourceHeads = mapOf(loader.pagingKey to data.map { it.stableItemKey }),
+                            refreshedSources =
+                                if (request is PagingRequest.Refresh && loader.refreshGapOncePerSession &&
+                                    response.continuationFailure == null && response.sourceFailures.isEmpty()
+                                ) {
+                                    setOf(loader.pagingKey)
+                                } else {
+                                    emptySet()
+                                },
+                        )
+                    }.toSyncFetchResult()
             }
         return result.copy(
             data =
@@ -522,8 +534,7 @@ internal open class TimelineRemoteMediator(
         )
     }
 
-    private fun continuationIdentity(cursor: String?): String? =
-        cursor?.let { if (loader is MixedRemoteMediator) checkNotNull(mixedPageLoader).continuationIdentity(it) else it }
+    private fun continuationIdentity(cursor: String?): String? = cursor?.let { mixedSource?.continuationIdentity(it) ?: it }
 
     private suspend fun nextKey(metadata: DbPagingKey): String? {
         // Metadata is read from Room for every load; another writer invalidates this single frontier.
@@ -535,9 +546,9 @@ internal open class TimelineRemoteMediator(
         updates: String?,
         refreshedRecommendations: Set<String> = emptySet(),
     ): String? {
-        if (loader !is MixedRemoteMediator) return null
+        val source = mixedSource ?: return null
         val previous = database.pagingTimelineDao().getNextKey(pagingKey)
-        return checkNotNull(mixedPageLoader).mergeTailContinuation(
+        return source.mergeTailContinuation(
             previous,
             updates,
             refreshedRecommendations,
@@ -549,7 +560,7 @@ internal open class TimelineRemoteMediator(
         if (retainHistory == true && !ordersByTime) {
             null
         } else {
-            (loader as? SortIdProvider)?.sortId(item)?.let { if (ordersByTime) it * 2 else it }
+            mixedSource?.sortId(item)?.let { if (ordersByTime) it * 2 else it }
         }
 
     private suspend fun existingRows(data: List<DbPagingTimelineWithStatus>): Map<String, DbPagingTimeline> =

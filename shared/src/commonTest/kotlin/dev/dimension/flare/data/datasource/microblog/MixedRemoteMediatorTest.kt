@@ -27,16 +27,19 @@ import dev.dimension.flare.data.database.cache.model.TranslationStatus
 import dev.dimension.flare.data.database.createDatabaseDriver
 import dev.dimension.flare.data.datasource.microblog.paging.CacheableRemoteLoader
 import dev.dimension.flare.data.datasource.microblog.paging.ItemAccessObserver
+import dev.dimension.flare.data.datasource.microblog.paging.MixedFetchOptions
+import dev.dimension.flare.data.datasource.microblog.paging.MixedSyncSource
 import dev.dimension.flare.data.datasource.microblog.paging.OffsetFromStartPagingKey
 import dev.dimension.flare.data.datasource.microblog.paging.OffsetFromStartPagingSource
 import dev.dimension.flare.data.datasource.microblog.paging.PagingRequest
 import dev.dimension.flare.data.datasource.microblog.paging.PagingResult
-import dev.dimension.flare.data.datasource.microblog.paging.SortIdProvider
+import dev.dimension.flare.data.datasource.microblog.paging.SyncFetchResult
 import dev.dimension.flare.data.datasource.microblog.paging.TimelineDbPageCache
 import dev.dimension.flare.data.datasource.microblog.paging.TimelineDbPageLoader
 import dev.dimension.flare.data.datasource.microblog.paging.TimelinePageItem
 import dev.dimension.flare.data.datasource.microblog.paging.TimelinePagingMapper
 import dev.dimension.flare.data.datasource.microblog.paging.TimelineRemoteMediator
+import dev.dimension.flare.data.datasource.microblog.paging.toSyncFetchResult
 import dev.dimension.flare.data.datastore.AppDataStore
 import dev.dimension.flare.data.datastore.model.AppSettings
 import dev.dimension.flare.data.io.OkioFileStorage
@@ -820,15 +823,38 @@ class MixedRemoteMediatorTest : RobolectricTest() {
                     feed("https://example.com/stale", 2000L),
                 )
             val remoteLoader =
-                object : CacheableRemoteLoader<UiTimelineV2>, SortIdProvider {
+                object : CacheableRemoteLoader<UiTimelineV2>, MixedSyncSource {
                     override val pagingKey: String = "stable-refresh"
+                    override val ordersByTime: Boolean = false
 
                     override suspend fun load(
                         pageSize: Int,
                         request: PagingRequest,
                     ): PagingResult<UiTimelineV2> = PagingResult(data = remoteItems)
 
-                    override suspend fun sortId(data: UiTimelineV2): Long = data.createdAt.value.toEpochMilliseconds()
+                    override suspend fun fetchSyncPage(
+                        pageSize: Int,
+                        request: PagingRequest,
+                        options: MixedFetchOptions,
+                    ): SyncFetchResult = load(pageSize, request).toSyncFetchResult()
+
+                    override fun continuationIdentity(cursor: String): String = cursor
+
+                    override fun splitContinuation(
+                        nextKey: String?,
+                        boundarySources: Set<String>,
+                    ): Pair<String?, String?> = nextKey to null
+
+                    override fun mergeTailContinuation(
+                        previous: String?,
+                        updates: String?,
+                        refreshedRecommendations: Set<String>,
+                        preserveRecommendations: Boolean,
+                    ): String? = null
+
+                    override fun drainPendingSync(nextKey: String): SyncFetchResult = SyncFetchResult(nextKey = nextKey)
+
+                    override suspend fun sortId(item: UiTimelineV2): Long = item.createdAt.value.toEpochMilliseconds()
                 }
             val mediator = TimelineRemoteMediator(loader = remoteLoader, database = db, allowLongText = false)
             val state =
