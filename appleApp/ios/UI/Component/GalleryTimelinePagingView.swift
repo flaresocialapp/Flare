@@ -105,6 +105,7 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
     }
 
     private var pendingContent: TimelineContent?
+    private var isPendingContentFlushScheduled = false
     private var needsAppearanceReconfigure = false
     private var currentData: TimelineContent?
     private var currentSuccess: TimelineContent? {
@@ -293,6 +294,7 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         finishPendingRefreshIfReady()
+        schedulePendingContentFlushIfReady()
     }
 
     override func viewDidLayoutSubviews() {
@@ -302,6 +304,7 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
         updateReadingBookmark()
         scheduleVisiblePagingAccess()
         reportIsAtTop()
+        schedulePendingContentFlushIfReady()
     }
 
     // MARK: - Setup
@@ -318,6 +321,13 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
         collectionView.accessibilityIdentifier = "timeline-list"
         collectionView.backgroundColor = .systemGroupedBackground
         collectionView.delegate = self
+        collectionView.onProgrammaticScrollEnded = { [weak self] in
+            self?.finishPendingRefreshIfReady()
+            self?.schedulePendingContentFlushIfReady()
+        }
+        collectionView.onSnapshotDeferralEnded = { [weak self] in
+            self?.schedulePendingContentFlushIfReady()
+        }
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(collectionView)
         NSLayoutConstraint.activate([
@@ -423,19 +433,15 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
                 await refreshCallback()
             }
             isUserRefreshing = false
-            if let data = currentData, !pagingIsRefreshing(data) {
+            if let data = currentData, !data.isRefreshing {
                 pendingRefreshEnd = true
                 finishPendingRefreshIfReady()
             }
         }
     }
 
-    private func pagingIsRefreshing(_ data: TimelineContent) -> Bool {
-        data.isRefreshing || data.state == .loading
-    }
-
     private func syncRefreshControl(for data: TimelineContent) {
-        let isRefreshing = pagingIsRefreshing(data)
+        let isRefreshing = data.isRefreshing
         if !isRefreshing {
             if data.state != .loading && data.state != .unbound { hasCompletedInitialRefreshCycle = true }
         }
@@ -443,14 +449,14 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
         if isRefreshing {
             guard !suppressInitialRefreshIndicator || hasCompletedInitialRefreshCycle || isUserRefreshing else {
                 pendingRefreshEnd = false
-                if refreshControl.isRefreshing {
+                if refreshControl.isRefreshing || collectionView.isPresentingRefresh {
                     collectionView.cancelRefresh()
                 }
                 return
             }
             pendingRefreshEnd = false
             if !refreshControl.isRefreshing, !isUserRefreshing {
-                collectionView.beginRefreshing(revealingIndicator: false)
+                collectionView.beginRefreshing(revealingIndicator: true)
             }
         } else if !isUserRefreshing {
             pendingRefreshEnd = refreshControl.isRefreshing || collectionView.isPresentingRefresh
@@ -470,8 +476,12 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
         submit(.timeline(data, header: nil, key: nil))
     }
 
+    private var canApplySnapshotNow: Bool {
+        allowsScrollAnchorRestoration && !isApplyingSnapshot && !collectionView.shouldDeferSnapshotChanges
+    }
+
     func submit(_ content: TimelineContent) {
-        guard !isViewLoaded || (allowsScrollAnchorRestoration && !isApplyingSnapshot) else {
+        guard !isViewLoaded || canApplySnapshotNow else {
             pendingContent = content
             return
         }
@@ -481,6 +491,17 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
             return
         }
         applySnapshot(data: content)
+    }
+
+    private func schedulePendingContentFlushIfReady() {
+        guard pendingContent != nil, !isPendingContentFlushScheduled, canApplySnapshotNow else { return }
+        isPendingContentFlushScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.isPendingContentFlushScheduled = false
+            guard let pendingContent = self.pendingContent else { return }
+            self.submit(pendingContent)
+        }
     }
 
     private func finishScrollInteraction() {
@@ -689,13 +710,13 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
             lastAppliedSignature = newSignature
             lastRenderHashMap = newRenderHashMap
             lastLoadedItemIDs = newLoadedItemIDs
-            syncRefreshControl(for: data)
         }
         guard previousSignature != newSignature || !toReconfigure.isEmpty || needsAppearanceReconfigure else {
             commitSnapshotState()
             if let activeGapAnchor { restoreScrollAnchorIfNeeded(activeGapAnchor) }
-            finishPendingRefreshIfReady()
             restoreBookmarkIfReady()
+            syncRefreshControl(for: data)
+            finishPendingRefreshIfReady()
             scheduleVisiblePagingAccess()
             return
         }
@@ -705,7 +726,8 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
         snapshot.reconfigureItems(toReconfigure)
         // Content-only and footer changes can also reflow the waterfall. Use the
         // same restoration/completion path for every actual snapshot update.
-        let shouldAnimate = !pagingIsRefreshing(data) && !refreshControl.isRefreshing &&
+        let shouldAnimate = !data.isRefreshing && !data.isInitialLoading &&
+            !refreshControl.isRefreshing && !collectionView.isPresentingRefresh &&
             scrollAnchor == nil && allowsScrollAnchorRestoration
         isApplyingSnapshot = true
         if needsAppearanceReconfigure {
@@ -714,7 +736,14 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
             collectionView.collectionViewLayout.invalidateLayout()
         }
         pendingScrollAnchor = scrollAnchor
-        var isApplyingWithoutAnimation = false
+        var isInsideApplyCall = true
+        var completionRanDuringApply = false
+        let finalizeAfterApply = { [weak self] in
+            guard let self else { return }
+            self.syncRefreshControl(for: data)
+            self.finishPendingRefreshIfReady()
+            if let pendingContent = self.pendingContent { self.submit(pendingContent) }
+        }
         let completion = { [weak self] in
             guard let self else { return }
             self.isApplyingSnapshot = false
@@ -722,15 +751,15 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
                 self.restoreScrollAnchorIfNeeded(scrollAnchor)
                 self.pendingScrollAnchor = nil
             }
-            if !isApplyingWithoutAnimation {
-                self.finishPendingRefreshIfReady()
-            }
             self.restoreBookmarkIfReady()
             self.scheduleVisiblePagingAccess()
-            if let pendingContent = self.pendingContent { self.submit(pendingContent) }
+            if isInsideApplyCall {
+                completionRanDuringApply = true
+            } else {
+                finalizeAfterApply()
+            }
         }
         if let scrollAnchor {
-            isApplyingWithoutAnimation = true
             UIView.performWithoutAnimation {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
@@ -739,10 +768,12 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
                 collectionView.layer.removeAllAnimations()
                 CATransaction.commit()
             }
-            isApplyingWithoutAnimation = false
-            finishPendingRefreshIfReady()
         } else {
             dataSource.apply(snapshot, animatingDifferences: shouldAnimate, completion: completion)
+        }
+        isInsideApplyCall = false
+        if completionRanDuringApply {
+            finalizeAfterApply()
         }
     }
 

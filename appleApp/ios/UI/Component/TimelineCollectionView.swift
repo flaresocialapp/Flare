@@ -21,13 +21,18 @@ final class TimelineCollectionView: UICollectionView {
     var isScrollInteractionActive: Bool { hasScrollGesture || isProgrammaticScrolling || isExternalScrollInteractionActive }
     var onProgrammaticScrollBegan: (() -> Void)?
     var onProgrammaticScrollEnded: (() -> Void)?
+    var onSnapshotDeferralEnded: (() -> Void)?
+    private var snapshotDeferralTrackingDepth = 0
+    private var wasDeferringSnapshotsAtEntry = false
     var preservesReadingPosition = true {
         didSet {
-            if !preservesReadingPosition {
-                if isPresentingRefresh {
-                    cancelRefresh()
-                } else {
-                    resetReadingPosition()
+            trackSnapshotDeferral {
+                if !preservesReadingPosition {
+                    if isPresentingRefresh {
+                        cancelRefresh()
+                    } else {
+                        resetReadingPosition()
+                    }
                 }
             }
         }
@@ -81,6 +86,20 @@ final class TimelineCollectionView: UICollectionView {
             (isPresentingRefresh && isScrollInteractionActive && contentOffset.y <= -restingAdjustedTopInset))
     }
 
+    private func trackSnapshotDeferral<T>(_ body: () -> T) -> T {
+        if snapshotDeferralTrackingDepth == 0 {
+            wasDeferringSnapshotsAtEntry = shouldDeferSnapshotChanges
+        }
+        snapshotDeferralTrackingDepth += 1
+        defer {
+            snapshotDeferralTrackingDepth -= 1
+            if snapshotDeferralTrackingDepth == 0, wasDeferringSnapshotsAtEntry, !shouldDeferSnapshotChanges {
+                onSnapshotDeferralEnded?()
+            }
+        }
+        return body()
+    }
+
     var restingAdjustedTopInset: CGFloat {
         rememberRestingAutomaticInset()
         let automaticInset: CGFloat
@@ -108,21 +127,23 @@ final class TimelineCollectionView: UICollectionView {
     }
 
     override func adjustedContentInsetDidChange() {
-        super.adjustedContentInsetDidChange()
-        if isAnimatingRefreshCollapse {
-            let inset = readingPosition?.itemID == nil ? adjustedContentInset.top : (readingTopInset?() ?? restingAdjustedTopInset)
-            if inset != refreshCollapseTopInset {
-                // Collapsing bars must adjust the running scroll trajectory, not its final bookmark.
-                let context = TimelineWaterfallLayout.ReadingOffsetInvalidationContext()
-                context.contentOffsetAdjustment.y = refreshCollapseTopInset - inset
-                refreshCollapseTopInset = inset
-                collectionViewLayout.invalidateLayout(with: context)
+        trackSnapshotDeferral {
+            super.adjustedContentInsetDidChange()
+            if isAnimatingRefreshCollapse {
+                let inset = readingPosition?.itemID == nil ? adjustedContentInset.top : (readingTopInset?() ?? restingAdjustedTopInset)
+                if inset != refreshCollapseTopInset {
+                    // Collapsing bars must adjust the running scroll trajectory, not its final bookmark.
+                    let context = TimelineWaterfallLayout.ReadingOffsetInvalidationContext()
+                    context.contentOffsetAdjustment.y = refreshCollapseTopInset - inset
+                    refreshCollapseTopInset = inset
+                    collectionViewLayout.invalidateLayout(with: context)
+                }
             }
+            if isEndingRefresh, refreshInset <= 0.5 {
+                DispatchQueue.main.async { [weak self] in self?.finishRefreshingIfReady() }
+            }
+            rememberRestingAutomaticInset()
         }
-        if isEndingRefresh, refreshInset <= 0.5 {
-            DispatchQueue.main.async { [weak self] in self?.finishRefreshingIfReady() }
-        }
-        rememberRestingAutomaticInset()
     }
 
     private var hasScrollGesture: Bool { isTracking || isDragging || isDecelerating }
@@ -133,33 +154,39 @@ final class TimelineCollectionView: UICollectionView {
 
     /// UIKit also writes contentInset while refreshing. Apply only the page's delta.
     func setTopContentInset(_ inset: CGFloat) {
-        let previous = appliedTopInset ?? contentInset.top
-        if inset != previous { prepareForLayoutChange() }
-        appliedTopInset = inset
-        if inset != previous {
-            contentInset.top += inset - previous
-            if isRevealingRefresh {
-                isRevealingRefresh = false
-                super.setContentOffset(contentOffset, animated: false)
-                pendingRefreshReveal = true
-                setNeedsLayout()
+        trackSnapshotDeferral {
+            let previous = appliedTopInset ?? contentInset.top
+            if inset != previous { prepareForLayoutChange() }
+            appliedTopInset = inset
+            if inset != previous {
+                contentInset.top += inset - previous
+                if isRevealingRefresh {
+                    isRevealingRefresh = false
+                    super.setContentOffset(contentOffset, animated: false)
+                    pendingRefreshReveal = true
+                    setNeedsLayout()
+                }
             }
         }
     }
 
     func beginRefreshing(revealingIndicator: Bool) {
-        guard preservesReadingPosition, let refreshControl, !refreshRequested else { return }
-        if isEndingRefresh {
-            super.setContentOffset(contentOffset, animated: false)
-            endProgrammaticScrolling()
+        trackSnapshotDeferral {
+            guard preservesReadingPosition, let refreshControl, !refreshRequested else { return }
+            if isEndingRefresh {
+                super.setContentOffset(contentOffset, animated: false)
+                endProgrammaticScrolling()
+            }
+            let wasAtTop = contentOffset.y + restingAdjustedTopInset <= 1 || bounds.height <= 1
+            let refreshHeight = max(refreshInset, refreshControl.bounds.height > 1 ? refreshControl.bounds.height : 60)
+            let hasRevealedRefresh = refreshControl.isRefreshing || contentOffset.y + restingAdjustedTopInset <= -refreshHeight
+            pendingRefreshReveal = revealingIndicator && wasAtTop && !refreshControl.isRefreshing && !hasScrollGesture
+            preservesRefreshGap = wasAtTop && (pendingRefreshReveal || hasRevealedRefresh)
+            if appliedTopInset == nil { appliedTopInset = contentInset.top }
+            refreshRequested = true
+            isEndingRefresh = false
+            startRefreshIfReady()
         }
-        let wasAtTop = contentOffset.y + restingAdjustedTopInset <= 1 || bounds.height <= 1
-        preservesRefreshGap = wasAtTop
-        if appliedTopInset == nil { appliedTopInset = contentInset.top }
-        pendingRefreshReveal = revealingIndicator && wasAtTop && !refreshControl.isRefreshing && !hasScrollGesture
-        refreshRequested = true
-        isEndingRefresh = false
-        startRefreshIfReady()
     }
 
     private func startRefreshIfReady() {
@@ -180,36 +207,40 @@ final class TimelineCollectionView: UICollectionView {
     }
 
     func endRefreshing() {
-        guard refreshRequested || refreshControl?.isRefreshing == true else { return }
-        pendingRefreshReveal = false
-        if isRevealingRefresh {
-            isRevealingRefresh = false
-            super.setContentOffset(contentOffset, animated: false)
-            restoreReadingPosition(.top)
+        trackSnapshotDeferral {
+            guard refreshRequested || refreshControl?.isRefreshing == true else { return }
+            pendingRefreshReveal = false
+            if isRevealingRefresh {
+                isRevealingRefresh = false
+                super.setContentOffset(contentOffset, animated: false)
+                restoreReadingPosition(.top)
+            }
+            // UIKit removes the model inset before its collapse animation finishes.
+            // Hand the final reading position to one native scroll animation.
+            prepareForLayoutChange()
+            // A snapshot's completion can precede the layout that applies its bookmark.
+            layoutIfNeeded()
+            readingPositionGeneration += 1
+            refreshRequested = false
+            isEndingRefresh = refreshControl?.isRefreshing == true
+            let offsetBeforeEnding = contentOffset
+            withRefreshAnimations { refreshControl?.endRefreshing() }
+            // Automatic insets can already have moved the model offset to the endpoint.
+            if refreshInset <= 0.5, readingPosition != nil, allowsReadingPositionRestoration {
+                super.setContentOffset(offsetBeforeEnding, animated: false)
+            }
+            isEndingRefresh = true
+            finishRefreshingIfReady()
         }
-        // UIKit removes the model inset before its collapse animation finishes.
-        // Hand the final reading position to one native scroll animation.
-        prepareForLayoutChange()
-        // A snapshot's completion can precede the layout that applies its bookmark.
-        layoutIfNeeded()
-        readingPositionGeneration += 1
-        refreshRequested = false
-        isEndingRefresh = refreshControl?.isRefreshing == true
-        let offsetBeforeEnding = contentOffset
-        withRefreshAnimations { refreshControl?.endRefreshing() }
-        // Automatic insets can already have moved the model offset to the endpoint.
-        if refreshInset <= 0.5, readingPosition != nil, allowsReadingPositionRestoration {
-            super.setContentOffset(offsetBeforeEnding, animated: false)
-        }
-        isEndingRefresh = true
-        finishRefreshingIfReady()
     }
 
     private func finishRefreshingIfReady() {
-        guard isEndingRefresh, !isAnimatingRefreshCollapse, refreshInset <= 0.5 else { return }
-        isEndingRefresh = false
-        restoreReadingPositionIfNeeded(animated: true)
-        isEndingRefresh = isAnimatingRefreshCollapse
+        trackSnapshotDeferral {
+            guard isEndingRefresh, !isAnimatingRefreshCollapse, refreshInset <= 0.5 else { return }
+            isEndingRefresh = false
+            restoreReadingPositionIfNeeded(animated: true)
+            isEndingRefresh = isAnimatingRefreshCollapse
+        }
     }
 
     private func withRefreshAnimations(_ action: () -> Void) {
@@ -220,28 +251,32 @@ final class TimelineCollectionView: UICollectionView {
     }
 
     func interruptRefreshForScrolling() {
-        gestureReadingItemID = nil
-        if isAnimatingRefreshCollapse || isRevealingRefresh {
-            super.setContentOffset(contentOffset, animated: false)
+        trackSnapshotDeferral {
+            gestureReadingItemID = nil
+            if isAnimatingRefreshCollapse || isRevealingRefresh {
+                super.setContentOffset(contentOffset, animated: false)
+            }
+            pendingRefreshReveal = false
+            isRevealingRefresh = false
+            isEndingRefresh = false
+            isAnimatingRefreshCollapse = false
+            preservesRefreshGap = false
+            resetReadingPosition()
         }
-        pendingRefreshReveal = false
-        isRevealingRefresh = false
-        isEndingRefresh = false
-        isAnimatingRefreshCollapse = false
-        preservesRefreshGap = false
-        resetReadingPosition()
     }
 
     func cancelRefresh() {
-        if isEndingRefresh {
-            super.setContentOffset(contentOffset, animated: false)
-            endProgrammaticScrolling()
+        trackSnapshotDeferral {
+            if isEndingRefresh {
+                super.setContentOffset(contentOffset, animated: false)
+                endProgrammaticScrolling()
+            }
+            interruptRefreshForScrolling()
+            refreshRequested = false
+            isEndingRefresh = refreshControl?.isRefreshing == true
+            UIView.performWithoutAnimation { refreshControl?.endRefreshing() }
+            if refreshInset <= 0.5 { isEndingRefresh = false }
         }
-        interruptRefreshForScrolling()
-        refreshRequested = false
-        isEndingRefresh = refreshControl?.isRefreshing == true
-        UIView.performWithoutAnimation { refreshControl?.endRefreshing() }
-        if refreshInset <= 0.5 { isEndingRefresh = false }
     }
 
     func scrollToTopFromTabBar(shouldScroll: () -> Bool = { true }) {
@@ -347,17 +382,21 @@ final class TimelineCollectionView: UICollectionView {
     }
 
     func endScrollInteraction() {
-        endProgrammaticScrolling()
-        isExternalScrollInteractionActive = false
-        gestureReadingItemID = nil
+        trackSnapshotDeferral {
+            endProgrammaticScrolling()
+            isExternalScrollInteractionActive = false
+            gestureReadingItemID = nil
+        }
     }
 
     func endProgrammaticScrolling() {
-        if isAnimatingRefreshCollapse { setNeedsLayout() }
-        isAnimatingRefreshCollapse = false
-        isProgrammaticScrolling = false
-        isEndingRefresh = false
-        isRevealingRefresh = false
+        trackSnapshotDeferral {
+            if isAnimatingRefreshCollapse { setNeedsLayout() }
+            isAnimatingRefreshCollapse = false
+            isProgrammaticScrolling = false
+            isEndingRefresh = false
+            isRevealingRefresh = false
+        }
     }
 
     override func didMoveToWindow() {

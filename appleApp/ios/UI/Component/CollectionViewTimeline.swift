@@ -654,6 +654,9 @@ final class UITimelineCollectionViewController: UIViewController, UICollectionVi
         collectionView.onProgrammaticScrollEnded = { [weak self] in
             self?.endScrollInteraction()
         }
+        collectionView.onSnapshotDeferralEnded = { [weak self] in
+            self?.scheduleSubmission()
+        }
         collectionView.keyboardDismissMode = .interactive
         collectionView.delegate = self
         collectionView.prefetchDataSource = self

@@ -346,6 +346,9 @@ jobs:
             -only-testing:TimelineControllerTests/TimelineControllerIntegrationTests/testDetailTabsFollowThePostWhileCommentsAreLoading \
             -only-testing:TimelineControllerTests/TimelineControllerIntegrationTests/testSortingCommentsKeepsTheMeasuredHeightOfAStillLoadedComment \
             -only-testing:TimelineControllerTests/TimelineControllerIntegrationTests/testSortingCommentsDiscardsTheExpandedHeightOfAnOffscreenComment \
+            -only-testing:TimelineControllerTests/TimelineControllerIntegrationTests/testGalleryProgrammaticRefreshAtTopDoesNotJumpUpwardAfterFinishing \
+            -only-testing:TimelineControllerTests/TimelineControllerIntegrationTests/testGalleryInitialLoadingToLoadedDoesNotStartRefreshOrShiftUpward \
+            -only-testing:TimelineControllerTests/TimelineControllerIntegrationTests/testGalleryDeferredSnapshotsFlushWithoutLayoutPassWhenRefreshEnds \
             -only-testing:TimelineControllerTests/RichTextUIViewTests/testPlainCommentReusesItsLabelWhenTheTextIsReplaced \
             -only-testing:TimelineControllerTests/TimelineRefreshAnimationTests \
             -only-testing:TimelineControllerTests/FlareTextColorTests \
@@ -363,6 +366,9 @@ jobs:
             -only-testing:iOSTests/ProfileTabSelectionTests \
             -only-testing:iOSTests/StateViewTests \
             -only-testing:iOSTests/TimelineCollectionViewTests/testRefreshCollapseAppliesAPendingPrependBookmarkBeforeAnimating \
+            -only-testing:iOSTests/TimelineCollectionViewTests/testUnrevealedBeginRefreshingAtTopDoesNotShiftContentWhenEnding \
+            -only-testing:iOSTests/TimelineCollectionViewTests/testSlightTopOverscrollBeginRefreshingDoesNotShiftContentWhenEnding \
+            -only-testing:iOSTests/TimelineCollectionViewTests/testSnapshotDeferralEndedFiresWhenNonAnimatingRefreshEndCompletes \
             -parallel-testing-enabled NO -collect-test-diagnostics never
       - name: Run media UI regressions
         working-directory: ./appleApp
