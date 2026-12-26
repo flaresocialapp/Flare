@@ -173,12 +173,7 @@ internal fun MangaExpressiveConnectedTabRow(
             checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
             checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         )
-    val uncheckedBorder =
-        if (pureColorMode) {
-            BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-        } else {
-            null
-        }
+    val uncheckedBorder = mangaPureHairlineBorder(pureColorMode)
     val rowModifier =
         if (equalWidth) {
             modifier
@@ -509,12 +504,7 @@ private fun MangaExpressiveChaptersHeader(
                                     },
                                 contentColor = MaterialTheme.colorScheme.onSurface,
                             ),
-                        border =
-                            if (pureColorMode) {
-                                BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-                            } else {
-                                null
-                            },
+                        border = mangaPureHairlineBorder(pureColorMode),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier =
                             Modifier
@@ -577,12 +567,7 @@ private fun MangaExpressiveChaptersHeader(
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerLow
                         },
-                    border =
-                        if (pureColorMode) {
-                            BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-                        } else {
-                            null
-                        },
+                    border = mangaPureHairlineBorder(pureColorMode),
                 ) {
                     Text(
                         text = singleGroupTitle,
@@ -608,12 +593,7 @@ private fun MangaExpressiveChaptersHeader(
                             },
                         contentColor = MaterialTheme.colorScheme.primary,
                     ),
-                border =
-                    if (pureColorMode) {
-                        BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-                    } else {
-                        null
-                    },
+                border = mangaPureHairlineBorder(pureColorMode),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier =
                     Modifier
@@ -659,19 +639,8 @@ private fun MangaExpressiveChapterRow(
 ) {
     val chapter = item.chapter
     val pureColorMode = LocalGlobalAppearance.current.pureColorMode
-    val progressFraction =
-        if (!item.isRead) {
-            formatChapterProgressFraction(item.lastPageIndex, item.pageCount)
-        } else {
-            null
-        }
-    val hasMeta = !chapter.subtitle.isNullOrBlank() || chapter.uploadedAt != null
-    val titleColor =
-        when {
-            item.isCurrent -> MaterialTheme.colorScheme.onSecondaryContainer
-            item.isRead || chapter.locked -> MaterialTheme.colorScheme.onSurfaceVariant
-            else -> MaterialTheme.colorScheme.onSurface
-        }
+    val progressFraction = item.activeProgressFraction()
+    val hasSupporting = item.hasSupportingContent(progressFraction)
     val rowContainerColor =
         if (pureColorMode) {
             MaterialTheme.colorScheme.surface
@@ -699,7 +668,7 @@ private fun MangaExpressiveChapterRow(
             )
         },
         supportingContent =
-            if (hasMeta || progressFraction != null) {
+            if (hasSupporting) {
                 {
                     MangaChapterSupportingContent(
                         item = item,
@@ -717,18 +686,7 @@ private fun MangaExpressiveChapterRow(
             )
         },
         content = {
-            Text(
-                text = chapter.title,
-                style =
-                    if (item.isCurrent) {
-                        MaterialTheme.typography.bodyLargeEmphasized
-                    } else {
-                        MaterialTheme.typography.bodyLarge
-                    },
-                color = titleColor,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            MangaChapterTitleText(item = item)
         },
         modifier =
             Modifier
@@ -746,30 +704,18 @@ private fun MangaExpressiveChapterGridCard(
 ) {
     val chapter = item.chapter
     val pureColorMode = LocalGlobalAppearance.current.pureColorMode
-    val progressFraction =
-        if (!item.isRead) {
-            formatChapterProgressFraction(item.lastPageIndex, item.pageCount)
-        } else {
-            null
-        }
-    val hasMeta = !chapter.subtitle.isNullOrBlank() || chapter.uploadedAt != null
+    val progressFraction = item.activeProgressFraction()
+    val hasSupporting = item.hasSupportingContent(progressFraction)
     val containerColor =
         when {
             item.isCurrent -> MaterialTheme.colorScheme.secondaryContainer
             pureColorMode -> MaterialTheme.colorScheme.surface
             else -> MaterialTheme.colorScheme.surfaceContainerHigh
         }
-    val titleColor =
-        when {
-            item.isCurrent -> MaterialTheme.colorScheme.onSecondaryContainer
-            item.isRead || chapter.locked -> MaterialTheme.colorScheme.onSurfaceVariant
-            else -> MaterialTheme.colorScheme.onSurface
-        }
     val border =
         when {
             item.isCurrent -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
-            pureColorMode -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-            else -> null
+            else -> mangaPureHairlineBorder(pureColorMode)
         }
 
     Surface(
@@ -799,19 +745,8 @@ private fun MangaExpressiveChapterGridCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
-                    text = chapter.title,
-                    style =
-                        if (item.isCurrent) {
-                            MaterialTheme.typography.bodyLargeEmphasized
-                        } else {
-                            MaterialTheme.typography.bodyLarge
-                        },
-                    color = titleColor,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (hasMeta || progressFraction != null) {
+                MangaChapterTitleText(item = item)
+                if (hasSupporting) {
                     MangaChapterSupportingContent(
                         item = item,
                         progressFraction = progressFraction,
@@ -825,6 +760,38 @@ private fun MangaExpressiveChapterGridCard(
             )
         }
     }
+}
+
+private fun UiMangaChapterItem.activeProgressFraction(): Float? =
+    if (!isRead) {
+        formatChapterProgressFraction(lastPageIndex, pageCount)
+    } else {
+        null
+    }
+
+private fun UiMangaChapterItem.hasSupportingContent(progressFraction: Float?): Boolean =
+    !chapter.subtitle.isNullOrBlank() || chapter.uploadedAt != null || progressFraction != null
+
+@Composable
+private fun MangaChapterTitleText(item: UiMangaChapterItem) {
+    val titleColor =
+        when {
+            item.isCurrent -> MaterialTheme.colorScheme.onSecondaryContainer
+            item.isRead || item.chapter.locked -> MaterialTheme.colorScheme.onSurfaceVariant
+            else -> MaterialTheme.colorScheme.onSurface
+        }
+    Text(
+        text = item.chapter.title,
+        style =
+            if (item.isCurrent) {
+                MaterialTheme.typography.bodyLargeEmphasized
+            } else {
+                MaterialTheme.typography.bodyLarge
+            },
+        color = titleColor,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable
@@ -923,6 +890,12 @@ private fun MangaChapterSupportingContent(
                         color = metaColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier =
+                            if (uploadedAt != null) {
+                                Modifier.weight(1f, fill = false)
+                            } else {
+                                Modifier
+                            },
                     )
                 }
                 if (subtitle != null && uploadedAt != null) {
@@ -1067,7 +1040,8 @@ internal fun MangaExpressiveLoadingView(
             modifier =
                 modifier
                     .fillMaxSize()
-                    .padding(top = contentPadding.calculateTopPadding()),
+                    .padding(top = contentPadding.calculateTopPadding())
+                    .testTag("manga_loading_view"),
         ) {
             Column(
                 modifier =
@@ -1144,7 +1118,8 @@ internal fun MangaExpressiveLoadingView(
                 modifier
                     .fillMaxSize()
                     .padding(contentPadding)
-                    .padding(horizontal = screenHorizontalPadding, vertical = 16.dp),
+                    .padding(horizontal = screenHorizontalPadding, vertical = 16.dp)
+                    .testTag("manga_loading_view"),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {

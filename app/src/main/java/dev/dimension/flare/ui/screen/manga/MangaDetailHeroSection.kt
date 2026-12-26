@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -49,6 +50,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -116,6 +118,14 @@ internal fun resolveMangaReadProgressSummary(chapters: List<UiMangaChapterItem>)
 internal fun visibleNonDividerMangaActions(actions: ImmutableList<ActionMenu>): ImmutableList<ActionMenu> =
     actions.filterNot { it is ActionMenu.Divider }.toImmutableList()
 
+@Composable
+internal fun mangaPureHairlineBorder(pureColorMode: Boolean): BorderStroke? =
+    if (pureColorMode) {
+        BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+    } else {
+        null
+    }
+
 internal fun shouldShowMangaBookmarkFallback(detail: UiMangaDetail): Boolean =
     visibleNonDividerMangaActions(detail.actions).isEmpty() &&
         (detail.bookmarkAction != ClickEvent.Noop || detail.isBookmarked)
@@ -158,8 +168,8 @@ internal fun MangaExpressiveHeroHeader(
             visibleNonDividerMangaActions(detail.actions)
         }
     val showsBookmarkFallback =
-        remember(detail, visibleActions) {
-            visibleActions.isEmpty() && (detail.bookmarkAction != ClickEvent.Noop || detail.isBookmarked)
+        remember(detail) {
+            shouldShowMangaBookmarkFallback(detail)
         }
     val backgroundColor = MaterialTheme.colorScheme.background
     val fallbackContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
@@ -456,7 +466,7 @@ internal fun MangaExpressiveHeroHeader(
                                         },
                                     contentColor =
                                         if (detail.isBookmarked) {
-                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                            MaterialTheme.colorScheme.primary
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
@@ -481,12 +491,6 @@ internal fun MangaExpressiveHeroHeader(
                                             R.string.channel_item_favourite
                                         },
                                     ),
-                                tint =
-                                    if (detail.isBookmarked) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -498,12 +502,7 @@ internal fun MangaExpressiveHeroHeader(
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border =
-                        if (pureColorMode) {
-                            BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-                        } else {
-                            null
-                        },
+                    border = mangaPureHairlineBorder(pureColorMode),
                 ) {
                     MangaActionsMenu(
                         actions = visibleActions,
@@ -554,12 +553,7 @@ internal fun MangaExpressiveSynopsisAndTagsCard(
             } else {
                 MaterialTheme.colorScheme.surfaceContainerLow
             },
-        border =
-            if (pureColorMode) {
-                BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-            } else {
-                null
-            },
+        border = mangaPureHairlineBorder(pureColorMode),
         modifier =
             modifier
                 .fillMaxWidth()
@@ -615,7 +609,7 @@ private fun MangaExpressiveCollapsibleSynopsis(content: UiRichText) {
             Modifier
                 .fillMaxWidth()
                 .animateContentSize(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         RichText(
             text = displayedText,
@@ -631,37 +625,44 @@ private fun MangaExpressiveCollapsibleSynopsis(content: UiRichText) {
             modifier = Modifier.fillMaxWidth(),
         )
         if (hasOverflow || expanded) {
+            val toggleDescription = stringResource(if (expanded) R.string.expanded else R.string.collapsed)
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                Box(
                     modifier =
                         Modifier
+                            .defaultMinSize(minWidth = 64.dp, minHeight = 48.dp)
                             .clip(CircleShape)
-                            .clickable { expanded = !expanded }
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = toggleDescription,
+                            ) { expanded = !expanded }
                             .testTag("manga_synopsis_toggle"),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        contentAlignment = Alignment.Center,
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                     ) {
-                        FAIcon(
-                            imageVector =
-                                if (expanded) {
-                                    FontAwesomeIcons.Solid.ChevronUp
-                                } else {
-                                    FontAwesomeIcons.Solid.ChevronDown
-                                },
-                            contentDescription =
-                                stringResource(if (expanded) R.string.expanded else R.string.collapsed),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp),
-                        )
+                        Box(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            FAIcon(
+                                imageVector =
+                                    if (expanded) {
+                                        FontAwesomeIcons.Solid.ChevronUp
+                                    } else {
+                                        FontAwesomeIcons.Solid.ChevronDown
+                                    },
+                                contentDescription = toggleDescription,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
                     }
                 }
             }

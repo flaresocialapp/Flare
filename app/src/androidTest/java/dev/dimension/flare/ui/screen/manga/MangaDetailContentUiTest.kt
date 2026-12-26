@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -147,13 +148,17 @@ class MangaDetailContentUiTest {
             recsBounds.right <= 360.dp && recsBounds.width >= 90.dp,
         )
 
-        compose.onNodeWithTag("manga_tab_recommendations").performClick()
+        compose.onNodeWithTag("manga_tab_comments").performClick()
         compose.waitUntil(timeoutMillis = 5_000) {
             compose
                 .onAllNodesWithTag("manga_chapter_sort_toggle")
                 .fetchSemanticsNodes()
                 .isEmpty()
         }
+        compose.onNodeWithTag("manga_tab_comments").assertIsOn()
+
+        compose.onNodeWithTag("manga_tab_recommendations").performClick()
+        compose.onNodeWithTag("manga_tab_recommendations").assertIsOn()
         compose
             .onNodeWithText(context.getString(R.string.manga_detail_empty_recommendations))
             .assertIsDisplayed()
@@ -165,6 +170,7 @@ class MangaDetailContentUiTest {
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
+        compose.onNodeWithTag("manga_tab_chapters").assertIsOn()
     }
 
     @Test
@@ -431,9 +437,88 @@ class MangaDetailContentUiTest {
         }
     }
 
+    @Test
+    fun floatingToolbarAppearsAfterLoadingTransitionsToSuccessAndScrolling() {
+        val routes = mutableListOf<Route>()
+        var detailState by mutableStateOf<UiState<UiMangaDetail>>(UiState.Loading())
+        var chaptersState by mutableStateOf<ImmutableList<UiMangaChapterItem>>(persistentListOf())
+        var readTargetState by mutableStateOf<PrimaryReadTarget?>(null)
+
+        compose.setContent {
+            MangaTestHost(
+                detailState = detailState,
+                chapters = chaptersState,
+                primaryReadTarget = readTargetState,
+                onNavigate = { routes.add(it) },
+            )
+        }
+
+        compose.onNodeWithTag("manga_loading_view").assertIsDisplayed()
+        compose.onNodeWithTag("manga_floating_toolbar").assertDoesNotExist()
+
+        compose.runOnIdle {
+            detailState = UiState.Success(sampleDetail())
+            chaptersState = sampleChapters(count = 20)
+            readTargetState = sampleReadTarget()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("manga_primary_read_cta").assertIsDisplayed()
+        compose.onNodeWithTag("manga_floating_toolbar").assertDoesNotExist()
+
+        repeat(2) {
+            compose.onRoot().performTouchInput { swipeUp(startY = bottom * 0.85f, endY = bottom * 0.15f) }
+            compose.waitForIdle()
+        }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose
+                .onAllNodesWithTag("manga_floating_toolbar")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        compose.onNodeWithTag("manga_floating_read_cta").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertTrue(routes.any { it is Route.Manga.Reader })
+        }
+    }
+
     @Composable
     private fun MangaTestHost(
         detail: UiMangaDetail,
+        chapters: ImmutableList<UiMangaChapterItem>,
+        primaryReadTarget: PrimaryReadTarget?,
+        selectedGroupId: String? = "main",
+        supportsComments: Boolean = false,
+        supportsRecommendations: Boolean = false,
+        pureColorMode: Boolean = true,
+        windowSizeClass: WindowSizeClass = WindowSizeClass.Compact,
+        containerWidth: Dp? = null,
+        onNavigate: (Route) -> Unit = {},
+        onUriOpen: (String) -> Unit = {},
+        onSelectGroup: (String) -> Unit = {},
+        onToggleSort: () -> Unit = {},
+        onSetChapterRead: (String, Boolean) -> Unit = { _, _ -> },
+    ) {
+        MangaTestHost(
+            detailState = UiState.Success(detail),
+            chapters = chapters,
+            primaryReadTarget = primaryReadTarget,
+            selectedGroupId = selectedGroupId,
+            supportsComments = supportsComments,
+            supportsRecommendations = supportsRecommendations,
+            pureColorMode = pureColorMode,
+            windowSizeClass = windowSizeClass,
+            containerWidth = containerWidth,
+            onNavigate = onNavigate,
+            onUriOpen = onUriOpen,
+            onSelectGroup = onSelectGroup,
+            onToggleSort = onToggleSort,
+            onSetChapterRead = onSetChapterRead,
+        )
+    }
+
+    @Composable
+    private fun MangaTestHost(
+        detailState: UiState<UiMangaDetail>,
         chapters: ImmutableList<UiMangaChapterItem>,
         primaryReadTarget: PrimaryReadTarget?,
         selectedGroupId: String? = "main",
@@ -452,7 +537,7 @@ class MangaDetailContentUiTest {
         val emptyRecommendations by remember { flowOf(emptyList<UiTimelineV2>()) }.collectPagingState()
         val fakeState =
             remember(
-                detail,
+                detailState,
                 chapters,
                 primaryReadTarget,
                 selectedGroupId,
@@ -462,7 +547,7 @@ class MangaDetailContentUiTest {
                 emptyRecommendations,
             ) {
                 FakeMangaDetailState(
-                    detail = UiState.Success(detail),
+                    detail = detailState,
                     selectedGroupId = selectedGroupId,
                     chapters = chapters,
                     primaryReadTarget = primaryReadTarget,

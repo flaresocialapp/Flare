@@ -340,10 +340,12 @@ internal fun MangaDetailContent(
         }
 
     var topBarBottomPx by remember { mutableFloatStateOf(0f) }
-    var heroCtaBottomPx by remember(loadedDetail?.mangaKey, state.primaryReadTarget != null) {
+    val heroCtaKey = loadedDetail?.mangaKey
+    val hasReadTarget = state.primaryReadTarget != null
+    var heroCtaBottomPx by remember(heroCtaKey, hasReadTarget) {
         mutableStateOf<Float?>(null)
     }
-    val isHeroReadCtaVisible by remember {
+    val isHeroReadCtaVisible by remember(heroCtaKey, hasReadTarget) {
         derivedStateOf {
             val ctaBottom = heroCtaBottomPx
             ctaBottom == null || ctaBottom > topBarBottomPx

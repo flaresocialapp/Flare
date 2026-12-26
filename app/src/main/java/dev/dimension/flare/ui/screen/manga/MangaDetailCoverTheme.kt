@@ -12,7 +12,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import coil3.SingletonImageLoader
 import coil3.request.CachePolicy
@@ -37,6 +36,7 @@ private const val COVER_QUANTIZE_SIZE_PX = 64
 private const val COVER_QUANTIZE_MAX_COLORS = 128
 private const val COVER_THEME_ANIMATION_MS = 360
 private const val COVER_OPAQUE_ALPHA_THRESHOLD = 0x80
+private const val COVER_NO_CHROMATIC_SEED_SENTINEL = 0
 
 private val ProcessCoverSeedCache = MangaCoverSeedCache(maxEntries = 32)
 
@@ -64,10 +64,7 @@ internal class MangaCoverSeedCache(
     }
 }
 
-internal fun extractCoverSeedColor(
-    pixels: IntArray,
-    fallbackArgb: Int,
-): Color? {
+internal fun extractCoverSeedColor(pixels: IntArray): Color? {
     if (pixels.isEmpty()) return null
     val opaquePixels =
         IntArray(pixels.size).let { buffer ->
@@ -82,11 +79,9 @@ internal fun extractCoverSeedColor(
         }
     val quantized = QuantizerCelebi.quantize(opaquePixels, COVER_QUANTIZE_MAX_COLORS)
     if (quantized.isEmpty()) return null
-    val scored = Score.score(quantized, 1, fallbackArgb, true)
-    return scored.firstOrNull()?.let { Color(it) }
+    val scored = Score.score(quantized, 1, COVER_NO_CHROMATIC_SEED_SENTINEL, true)
+    return scored.firstOrNull()?.takeIf { it != COVER_NO_CHROMATIC_SEED_SENTINEL }?.let { Color(it) }
 }
-
-internal fun deriveCoverSeedMemoryCacheKey(baseKey: String?): String? = baseKey?.let { "$it|seed64" }
 
 internal fun resolveMangaCoverColorScheme(
     generated: ColorScheme,
@@ -135,20 +130,19 @@ internal fun MangaDetailCoverTheme(
     val context = LocalContext.current
     val baseRequest = rememberMediaImageRequest(cover, crossfade = false)
     val coverKey = cover?.url?.takeIf { it.isNotBlank() }
-    val fallbackArgb = ambient.primary.toArgb()
 
-    var seedColor by remember(coverKey) {
+    var cachedSeed by remember(coverKey) {
         mutableStateOf(coverKey?.let { ProcessCoverSeedCache[it] })
     }
 
     LaunchedEffect(coverKey, baseRequest) {
         if (cover == null || coverKey == null) {
-            seedColor = null
+            cachedSeed = null
             return@LaunchedEffect
         }
         val cached = ProcessCoverSeedCache[coverKey]
         if (cached != null) {
-            seedColor = cached
+            cachedSeed = cached
             return@LaunchedEffect
         }
         val extracted =
@@ -158,13 +152,12 @@ internal fun MangaDetailCoverTheme(
                         .newBuilder()
                         .size(Size(COVER_QUANTIZE_SIZE_PX, COVER_QUANTIZE_SIZE_PX))
                         .allowHardware(false)
-                        .memoryCacheKey(deriveCoverSeedMemoryCacheKey(baseRequest.memoryCacheKey))
                         .memoryCachePolicy(CachePolicy.DISABLED)
                         .build()
                 val result = SingletonImageLoader.get(context).execute(request)
                 if (result is SuccessResult) {
-                    val bitmap = result.image.toBitmap()
                     withContext(Dispatchers.Default) {
+                        val bitmap = result.image.toBitmap()
                         val width = bitmap.width
                         val height = bitmap.height
                         if (width <= 0 || height <= 0) {
@@ -172,7 +165,7 @@ internal fun MangaDetailCoverTheme(
                         } else {
                             val pixels = IntArray(width * height)
                             bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-                            extractCoverSeedColor(pixels = pixels, fallbackArgb = fallbackArgb)
+                            extractCoverSeedColor(pixels = pixels) ?: Color.Unspecified
                         }
                     }
                 } else {
@@ -185,15 +178,16 @@ internal fun MangaDetailCoverTheme(
             }
         if (extracted != null) {
             ProcessCoverSeedCache.put(coverKey, extracted)
-            seedColor = extracted
+            cachedSeed = extracted
         }
     }
 
+    val activeSeedColor = cachedSeed?.takeIf { it != Color.Unspecified }
     val targetColorScheme =
-        if (seedColor != null) {
+        if (activeSeedColor != null) {
             val generated =
                 rememberDynamicColorScheme(
-                    seedColor = seedColor!!,
+                    seedColor = activeSeedColor,
                     isDark = isDark,
                     isAmoled = pureColorMode,
                     style = PaletteStyle.Content,

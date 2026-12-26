@@ -238,17 +238,17 @@ class MangaDetailScreenTest {
     }
 
     @Test
-    fun extractCoverSeedColorHandlesEmptyTransparentAndSaturatedPixels() {
-        val fallback = 0xFF1B6B93.toInt()
-        assertNull(extractCoverSeedColor(intArrayOf(), fallback))
-        assertNull(extractCoverSeedColor(intArrayOf(0x00FF0000, 0x0000FF00), fallback))
+    fun extractCoverSeedColorHandlesEmptyTransparentMonochromeAndSaturatedPixels() {
+        assertNull(extractCoverSeedColor(intArrayOf()))
+        assertNull(extractCoverSeedColor(intArrayOf(0x00FF0000, 0x0000FF00)))
 
         val oceanPixels = IntArray(64) { 0xFF1B6B93.toInt() }
-        val seed = extractCoverSeedColor(oceanPixels, fallback)
+        val seed = extractCoverSeedColor(oceanPixels)
         assertNotNull(seed)
 
+        // Monochrome covers must return null so ambient fallback colors are never cached across theme changes
         val monochromePixels = IntArray(64) { 0xFF808080.toInt() }
-        assertEquals(Color(fallback), extractCoverSeedColor(monochromePixels, fallback))
+        assertNull(extractCoverSeedColor(monochromePixels))
     }
 
     @Test
@@ -602,12 +602,6 @@ class MangaDetailScreenTest {
         assertEquals(5, formatChapterDisplayPage(lastPageIndex = 4, pageCount = 20))
         assertEquals(20, formatChapterDisplayPage(lastPageIndex = 19, pageCount = 20))
         assertEquals(20, formatChapterDisplayPage(lastPageIndex = 25, pageCount = 20))
-    }
-
-    @Test
-    fun coverSeedMemoryCacheKeyAvoidsCollisionWithHeroCoverKey() {
-        assertEquals("proxy|cover-url|seed64", deriveCoverSeedMemoryCacheKey("proxy|cover-url"))
-        assertNull(deriveCoverSeedMemoryCacheKey(null))
     }
 
     @Test
