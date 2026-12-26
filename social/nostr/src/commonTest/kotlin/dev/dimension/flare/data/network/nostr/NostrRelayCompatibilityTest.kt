@@ -1,11 +1,5 @@
 package dev.dimension.flare.data.network.nostr
 
-import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
-import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
-import com.vitorpamplona.quartz.nip01Core.relay.sockets.WebSocket
-import com.vitorpamplona.quartz.nip01Core.relay.sockets.WebSocketListener
-import com.vitorpamplona.quartz.nip01Core.relay.sockets.WebsocketBuilder
-import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
@@ -24,8 +18,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import com.vitorpamplona.quartz.nip01Core.core.Event as QuartzEvent
-import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter as QuartzFilter
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl as QuartzNormalizedRelayUrl
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class NostrRelayCompatibilityTest {
@@ -95,18 +88,25 @@ class NostrRelayCompatibilityTest {
                 )
             HttpClient(engine) { install(WebSockets) }.use { http ->
                 val client =
-                    NostrClient(
-                        object : WebsocketBuilder {
-                            override fun build(
-                                url: NormalizedRelayUrl,
-                                out: WebSocketListener,
-                            ): WebSocket = NostrWebSocket(url, http, out, backgroundScope)
-                        },
-                        backgroundScope,
+                    DefaultFlareNostrClient(
+                        websocketFactory =
+                            RelayWebSocketFactory { url, out ->
+                                NostrWebSocket(url, http, out, backgroundScope)
+                            },
+                        parentScope = backgroundScope,
                     )
                 try {
-                    val relay = NormalizedRelayUrl("wss://relay.example/")
-                    client.subscribe("slow-handshake", mapOf(relay to listOf(QuartzFilter(kinds = listOf(1)))))
+                    val relay = QuartzNormalizedRelayUrl("wss://relay.example/")
+                    client.subscribe(
+                        "slow-handshake",
+                        mapOf(relay to listOf(Filter(kinds = listOf(1)))),
+                        object : NostrSubscriptionListener {
+                            override suspend fun onEvent(
+                                event: SignedNostrEvent,
+                                relay: QuartzNormalizedRelayUrl,
+                            ) = Unit
+                        },
+                    )
                     runCurrent()
                     advanceTimeBy(250)
                     runCurrent()
@@ -190,7 +190,7 @@ class NostrRelayCompatibilityTest {
             override val canSign = true
             override val canSignWithoutInteraction = true
 
-            override suspend fun sign(template: EventTemplate<out QuartzEvent>): QuartzEvent {
+            override suspend fun sign(template: NostrEventTemplate): SignedNostrEvent {
                 delay(1_000)
                 return nostrTestSigner().sign(template)
             }
