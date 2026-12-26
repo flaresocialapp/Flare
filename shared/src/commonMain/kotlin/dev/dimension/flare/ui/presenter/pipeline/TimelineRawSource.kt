@@ -15,7 +15,6 @@ import dev.dimension.flare.common.Message
 import dev.dimension.flare.common.PlatformDispatchers
 import dev.dimension.flare.common.emptyFlow
 import dev.dimension.flare.data.database.cache.CacheDatabase
-import dev.dimension.flare.data.database.cache.model.DbPagingTimelineWithStatus
 import dev.dimension.flare.data.datasource.microblog.offsetPagingConfig
 import dev.dimension.flare.data.datasource.microblog.paging.CacheableRemoteLoader
 import dev.dimension.flare.data.datasource.microblog.paging.GapLoader
@@ -213,9 +212,6 @@ internal class TimelineRawSource(
                     }
                 }
             }
-            val onBatchPersisted: (List<DbPagingTimelineWithStatus>) -> Unit = { rows ->
-                enricherHub.onBatchPersisted(rows, allowLongText)
-            }
             val mediator =
                 if (loader is PostContextLoader) {
                     PostContextRemoteMediator(
@@ -223,7 +219,9 @@ internal class TimelineRawSource(
                         database = database,
                         notifyError = notifyError,
                         ingestPipeline = ingestPipeline,
-                        onBatchPersisted = onBatchPersisted,
+                        onBatchPersisted = { rows ->
+                            enricherHub.onBatchPersisted(rows, allowLongText = true)
+                        },
                     ).also(onContextMediatorChanged)
                 } else {
                     TimelineRemoteMediator(
@@ -248,7 +246,9 @@ internal class TimelineRawSource(
                                 }
                         },
                         ingestPipeline = ingestPipeline,
-                        onBatchPersisted = onBatchPersisted,
+                        onBatchPersisted = { rows ->
+                            enricherHub.onBatchPersisted(rows, allowLongText)
+                        },
                     )
                 }
             onGapLoaderChanged(mediator as? GapLoader)

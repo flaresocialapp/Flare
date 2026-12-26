@@ -153,6 +153,96 @@ class SnapshotPagingStateTest {
         }
 
     @Test
+    fun accessingItemWithinPresentedPrefetchDistancePrefetchesLastRawIndex() =
+        withMainDispatcher {
+            val rawRecords = List(20) { index -> rawRecord("post-$index") }
+            val loadedKeys = mutableListOf<String>()
+            val pager =
+                Pager(
+                    config =
+                        PagingConfig(
+                            pageSize = 20,
+                            initialLoadSize = 20,
+                            prefetchDistance = 1,
+                            enablePlaceholders = false,
+                        ),
+                    pagingSourceFactory = {
+                        object : PagingSource<String, TimelineRecord>() {
+                            override fun getRefreshKey(state: AndroidPagingState<String, TimelineRecord>): String? = null
+
+                            override suspend fun load(params: LoadParams<String>): LoadResult<String, TimelineRecord> =
+                                when (params) {
+                                    is LoadParams.Refresh -> {
+                                        LoadResult.Page(
+                                            data = rawRecords,
+                                            prevKey = null,
+                                            nextKey = "next",
+                                        )
+                                    }
+
+                                    is LoadParams.Prepend -> {
+                                        loadedKeys += params.key
+                                        LoadResult.Page(data = emptyList(), prevKey = null, nextKey = null)
+                                    }
+
+                                    is LoadParams.Append -> {
+                                        loadedKeys += params.key
+                                        LoadResult.Page(data = emptyList(), prevKey = null, nextKey = null)
+                                    }
+                                }
+                        }
+                    },
+                )
+            val rawItems = PagingItems<TimelineRecord>(cached = null)
+            val collector = launch { rawItems.collect(pager.flow) }
+            try {
+                runCurrent()
+                val rawSnapshot = rawItems.itemSnapshotList
+                val post13 = (rawSnapshot[13] as TimelineRecord.Raw).item
+                val post14 = (rawSnapshot[14] as TimelineRecord.Raw).item
+                val processed =
+                    ProcessedTimelineSnapshot(
+                        sourceGeneration = 1L,
+                        entries =
+                            persistentListOf(
+                                PresentedEntry(
+                                    item = post13,
+                                    rawIndex = 13,
+                                    maxCoveredRawIndex = 13,
+                                ),
+                                PresentedEntry(
+                                    item = post14,
+                                    rawIndex = 14,
+                                    maxCoveredRawIndex = 19,
+                                ),
+                            ),
+                        rawSnapshotRef = rawSnapshot,
+                        loadState = rawItems.loadState,
+                    )
+                val accessedItems = mutableListOf<UiTimelineV2>()
+                val success =
+                    assertIs<PagingState.Success.SnapshotSuccess<UiTimelineV2>>(
+                        processed.toPagingState(
+                            rawItems = rawItems,
+                            prefetchDistance = 1,
+                            autoAdvanceStopped = false,
+                            onRefreshSuspend = {},
+                            onRetry = {},
+                            onItemAccessed = { accessedItems += it },
+                        ),
+                    )
+
+                assertEquals(post13, success[0])
+                runCurrent()
+
+                assertEquals(listOf(post13), accessedItems)
+                assertEquals(listOf("next"), loadedKeys)
+            } finally {
+                collector.cancelAndJoin()
+            }
+        }
+
+    @Test
     fun autoAdvanceStopsWithEmptyWhenRemoteAppendReturnsWithoutGrowingRawSnapshot() =
         withMainDispatcher {
             val rawItems = PagingItems<TimelineRecord>(cached = null)

@@ -137,7 +137,13 @@ internal fun ProcessedTimelineSnapshot.toPagingState(
                 val entry = presentedEntries.getOrNull(index) ?: return@SnapshotSuccess
                 if (entry.rawIndex !in capturedRawSnapshot.indices) return@SnapshotSuccess
                 val record = rawItems[entry.rawIndex]
-                val prefetchIndex = entry.maxCoveredRawIndex.coerceAtMost(capturedRawSnapshot.lastIndex)
+                val nearPresentedTail = prefetchDistance >= 0 && index >= presentedEntries.lastIndex - prefetchDistance
+                val prefetchIndex =
+                    if (nearPresentedTail) {
+                        maxOf(entry.maxCoveredRawIndex, capturedRawSnapshot.lastIndex).coerceAtMost(capturedRawSnapshot.lastIndex)
+                    } else {
+                        entry.maxCoveredRawIndex.coerceAtMost(capturedRawSnapshot.lastIndex)
+                    }
                 if (prefetchIndex > entry.rawIndex) {
                     rawItems.prefetch(prefetchIndex)
                 }
