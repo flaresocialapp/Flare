@@ -1,6 +1,7 @@
 package dev.dimension.flare.data.model.tab
 
 import androidx.compose.runtime.Immutable
+import dev.dimension.flare.common.JSON
 import dev.dimension.flare.data.datasource.microblog.MicroblogDataSource
 import dev.dimension.flare.data.datasource.microblog.paging.CacheableRemoteLoader
 import dev.dimension.flare.data.datasource.microblog.paging.RemoteLoader
@@ -561,7 +562,6 @@ public data class TimelineSpec<T : TimelineSpec.Data>(
             filterConfig = filterConfig,
         )
 
-    @OptIn(ExperimentalSerializationApi::class)
     internal fun source(
         data: T,
         title: UiText = this.title,
@@ -572,13 +572,18 @@ public data class TimelineSpec<T : TimelineSpec.Data>(
             specId = id,
             title = title,
             icon = icon,
-            data = ProtoBuf.encodeToHexString(serializer, data),
+            data = JSON.encodeToString(serializer, data),
             ownerAccountKey = (data as? AccountData)?.accountKey,
             ownerPlatformId = (data as? GuestPluginData)?.platformId,
         )
 
     @OptIn(ExperimentalSerializationApi::class)
-    internal fun decode(encodedData: String): T = ProtoBuf.decodeFromHexString(serializer, encodedData)
+    internal fun decode(encodedData: String): T =
+        if (encodedData.trimStart().startsWith("{")) {
+            JSON.decodeFromString(serializer, encodedData)
+        } else {
+            ProtoBuf.decodeFromHexString(serializer, encodedData)
+        }
 
     public interface Data
 

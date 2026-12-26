@@ -1,6 +1,7 @@
 package dev.dimension.flare.data.model.tab
 
 import androidx.datastore.core.DataStore
+import dev.dimension.flare.common.JSON
 import dev.dimension.flare.common.PlatformDispatchers
 import dev.dimension.flare.data.database.app.model.SubscriptionType
 import dev.dimension.flare.data.io.FileStorage
@@ -29,7 +30,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.decodeFromByteArray
-import kotlinx.serialization.encodeToHexString
 import kotlinx.serialization.protobuf.ProtoBuf
 
 @OptIn(ExperimentalSerializationApi::class)
@@ -336,7 +336,6 @@ private fun AccountType.toAccountResourceSlot(
         ).toSlot(presentation = metaData.toPresentation())
     }
 
-@OptIn(ExperimentalSerializationApi::class)
 private fun accountBasedSource(
     specId: String,
     accountKey: MicroBlogKey,
@@ -349,13 +348,12 @@ private fun accountBasedSource(
         title = title,
         icon = icon,
         data =
-            ProtoBuf.encodeToHexString(
+            JSON.encodeToString(
                 TimelineSpec.AccountBasedData.serializer(),
                 TimelineSpec.AccountBasedData(accountKey),
             ),
     )
 
-@OptIn(ExperimentalSerializationApi::class)
 private fun accountResourceSource(
     specId: String,
     accountKey: MicroBlogKey,
@@ -369,13 +367,12 @@ private fun accountResourceSource(
         title = title,
         icon = icon,
         data =
-            ProtoBuf.encodeToHexString(
+            JSON.encodeToString(
                 TimelineSpec.AccountResourceData.serializer(),
                 TimelineSpec.AccountResourceData(accountKey, resourceId),
             ),
     )
 
-@OptIn(ExperimentalSerializationApi::class)
 private fun rssSlot(
     feedUrl: String,
     metaData: TabMetaData,
@@ -387,13 +384,12 @@ private fun rssSlot(
         title = metaData.title.toUiText(fallbackTitle.asText()),
         icon = metaData.icon,
         data =
-            ProtoBuf.encodeToHexString(
+            JSON.encodeToString(
                 RssTimelineData.serializer(),
                 RssTimelineData(feedUrl),
             ),
     ).toSlot(presentation = metaData.toPresentation())
 
-@OptIn(ExperimentalSerializationApi::class)
 private fun allRssSlot(
     metaData: TabMetaData,
     fallbackTitle: UiStrings,
@@ -404,13 +400,12 @@ private fun allRssSlot(
         title = metaData.title.toUiText(fallbackTitle.asText()),
         icon = metaData.icon,
         data =
-            ProtoBuf.encodeToHexString(
+            JSON.encodeToString(
                 AllRssTimelineData.serializer(),
                 AllRssTimelineData,
             ),
     ).toSlot(presentation = metaData.toPresentation())
 
-@OptIn(ExperimentalSerializationApi::class)
 private fun subscriptionSlot(
     subscriptionUrl: String,
     subscriptionType: SubscriptionType,
@@ -423,7 +418,7 @@ private fun subscriptionSlot(
         title = metaData.title.toUiText(fallbackTitle.asText()),
         icon = metaData.icon,
         data =
-            ProtoBuf.encodeToHexString(
+            JSON.encodeToString(
                 SubscriptionTimelineData.serializer(),
                 SubscriptionTimelineData(
                     subscriptionUrl = subscriptionUrl,
