@@ -24,6 +24,8 @@ import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -33,6 +35,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.withContext
+import org.koin.core.annotation.Provided
 import org.koin.core.annotation.Single
 import kotlin.concurrent.atomics.AtomicReference
 
@@ -98,6 +101,7 @@ internal class TimelineContentPipeline(
             .mapLatest { inputs ->
                 val snapshot = inputs.source
                 if (snapshot.items.isEmpty()) {
+                    currentCoroutineContext().ensureActive()
                     memoRef.store(PipelineMemoState())
                     enricherHub.onVisibleItems(snapshot.sourceGeneration, inputs.submissionRevision, emptyList())
                     return@mapLatest ProcessedTimelineSnapshot(
@@ -111,6 +115,7 @@ internal class TimelineContentPipeline(
                 withContext(dispatcher) {
                     val prevMemo = memoRef.load()
                     val (entries, nextMemo) = executeSnapshot(snapshot, inputs, prevMemo)
+                    currentCoroutineContext().ensureActive()
                     memoRef.store(nextMemo)
                     ProcessedTimelineSnapshot(
                         sourceGeneration = snapshot.sourceGeneration,
@@ -136,15 +141,18 @@ internal class TimelineContentPipeline(
             .mapLatest { inputs ->
                 val rawItems = inputs.source
                 if (rawItems.isEmpty()) {
+                    currentCoroutineContext().ensureActive()
                     memoRef.store(PipelineMemoState())
                     previousOutputRef.store(persistentListOf())
                     enricherHub.onVisibleItems(0L, inputs.submissionRevision, emptyList())
                     return@mapLatest persistentListOf()
                 }
                 withContext(dispatcher) {
+                    val context = currentCoroutineContext()
                     val indexed =
                         ArrayList<IndexedTimelineItem>(rawItems.size).apply {
                             rawItems.forEachIndexed { index, item ->
+                                context.ensureActive()
                                 add(
                                     IndexedTimelineItem(
                                         item = item,
@@ -163,6 +171,7 @@ internal class TimelineContentPipeline(
                             inputs = inputs,
                             prevMemo = prevMemo,
                         )
+                    context.ensureActive()
                     memoRef.store(nextMemo)
                     val previousOutput = previousOutputRef.load()
                     val result =
@@ -174,6 +183,7 @@ internal class TimelineContentPipeline(
                         } else {
                             processed.map { it.item }.toImmutableList()
                         }
+                    context.ensureActive()
                     previousOutputRef.store(result)
                     result
                 }
@@ -185,11 +195,13 @@ internal class TimelineContentPipeline(
         inputs: PipelineInputs<RawPagingSnapshot>,
         prevMemo: PipelineMemoState,
     ): Pair<ImmutableList<PresentedEntry>, PipelineMemoState> {
+        val context = currentCoroutineContext()
         val rawItems = snapshot.items
         val rawCount = rawItems.size
         val indexed = ArrayList<IndexedTimelineItem>(rawCount)
         val options = inputs.translationOptions
         for (rawIndex in 0 until rawCount) {
+            context.ensureActive()
             val record = rawItems[rawIndex] ?: continue
             val materialized =
                 if (translationStage != null && options != null) {
@@ -216,6 +228,7 @@ internal class TimelineContentPipeline(
                 inputs = inputs,
                 prevMemo = prevMemo,
             )
+        context.ensureActive()
         return finalizePresentedEntries(processed, rawCount) to nextMemo
     }
 
@@ -246,10 +259,12 @@ internal class TimelineContentPipeline(
             ).also { current = it.first }.second
 
         val visibleItems = current.map { it.item }
+        val submissionCandidates = stripPluginWidgetsIfNeeded(visibleItems)
+        currentCoroutineContext().ensureActive()
         enricherHub.onVisibleItems(
             sourceGeneration = sourceGeneration,
             revision = inputs.submissionRevision,
-            items = stripPluginWidgetsIfNeeded(visibleItems),
+            items = submissionCandidates,
         )
 
         val nextOverlayMemos =
@@ -278,8 +293,10 @@ internal class TimelineContentPipeline(
             return items to if (stages.isEmpty()) emptyList() else List(stages.size) { emptyMap() }
         }
         var current = items
+        val context = currentCoroutineContext()
         val nextMemos = ArrayList<Map<Any, MemoizedItem>>(stages.size)
         for (stageIndex in stages.indices) {
+            context.ensureActive()
             val stage = stages[stageIndex]
             val stageInput = stageInputs[stageIndex]
             val prevStageMemo = prevMemos.getOrNull(stageIndex) ?: emptyMap()
@@ -298,9 +315,11 @@ internal class TimelineContentPipeline(
         items: List<IndexedTimelineItem>,
     ): Pair<List<IndexedTimelineItem>, Map<Any, MemoizedItem>> {
         val typedStage = stage as TimelineItemStage<Any>
+        val context = currentCoroutineContext()
         if (!typedStage.memoizePerItem) {
             val mapped =
                 items.map { entry ->
+                    context.ensureActive()
                     val next = typedStage.apply(entry.item, stageInput)
                     if (next === entry.item) entry else entry.copy(item = next)
                 }
@@ -311,6 +330,7 @@ internal class TimelineContentPipeline(
         val mapped =
             ArrayList<IndexedTimelineItem>(items.size).apply {
                 for (entry in items) {
+                    context.ensureActive()
                     val token = entry.recordToken
                     val inputItem = entry.item
                     val key = typedStage.inputKey(inputItem, stageInput)
@@ -347,11 +367,14 @@ internal class TimelineContentPipeline(
             return items
         }
         var current = items
+        val context = currentCoroutineContext()
         for (stageIndex in filterStages.indices) {
+            context.ensureActive()
             val stage = filterStages[stageIndex] as TimelineFilterStage<Any>
             val input = filterInputs[stageIndex]
             current =
                 current.filter { entry ->
+                    context.ensureActive()
                     (stage.respectsAnchorGuard && anchorGuard.isAnchored(entry.item)) ||
                         stage.isVisible(entry.item, input)
                 }
@@ -371,7 +394,9 @@ internal class TimelineContentPipeline(
             return items
         }
         var current = items
+        val context = currentCoroutineContext()
         for (stageIndex in windowStages.indices) {
+            context.ensureActive()
             val stage = windowStages[stageIndex] as TimelineWindowStage<Any>
             current = stage.transform(current, windowInputs[stageIndex])
             if (current.isEmpty()) {
@@ -519,7 +544,7 @@ internal class TimelinePipelineFactory(
     private val settingsRepository: SettingsRepository,
     private val localFilterRepository: LocalFilterRepository,
     private val mxgaRepository: MxgaRepository,
-    private val platformRegistry: PlatformRegistry,
+    @Provided private val platformRegistry: PlatformRegistry,
     private val preTranslationService: PreTranslationService,
 ) {
     fun create(

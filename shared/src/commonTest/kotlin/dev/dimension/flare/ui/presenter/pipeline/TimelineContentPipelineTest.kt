@@ -38,7 +38,9 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -470,9 +472,10 @@ class TimelineContentPipelineTest {
                         return item
                     }
                 }
+            val service = RecordingTimelineProcessorService()
             val pipeline =
                 TimelineContentPipeline(
-                    enricherHub = TimelineEnricherHub(emptyList()),
+                    enricherHub = TimelineEnricherHub(listOf(PluginWidgetEnricher(service))),
                     itemTransformStages = listOf(slowStage),
                 )
             val rawSnapshots = MutableSharedFlow<RawPagingSnapshot>(extraBufferCapacity = 4)
@@ -506,6 +509,7 @@ class TimelineContentPipelineTest {
             runCurrent()
 
             assertTrue(gen1Cancelled.isCompleted)
+            assertEquals(listOf(MicroBlogKey("gen2", "sampleHost")), service.submittedKeys)
             assertEquals(1, emissions.size)
             val latest = emissions.single()
             assertEquals(2L, latest.sourceGeneration)
@@ -514,6 +518,56 @@ class TimelineContentPipelineTest {
             assertEquals(gen2LoadState, latest.loadState)
             assertEquals(gen2Context, latest.contextLoadStates)
             job.cancel()
+        }
+
+    @Test
+    fun cancelledNonSuspendingPassStopsLoopBeforeEnricherSubmit() =
+        runTest {
+            val service = RecordingTimelineProcessorService()
+            val visited = mutableListOf<String>()
+            lateinit var collectorJob: Job
+            val cancellingNonSuspendingStage =
+                object : TimelineItemStage<Unit> {
+                    override val inputFlow: Flow<Unit> = flowOf(Unit)
+
+                    override suspend fun apply(
+                        item: UiTimelineV2,
+                        input: Unit,
+                    ): UiTimelineV2 {
+                        visited.add(item.statusKey.id)
+                        if (item.statusKey.id == "first") {
+                            collectorJob.cancel()
+                        }
+                        return item
+                    }
+                }
+            val pipeline =
+                TimelineContentPipeline(
+                    enricherHub = TimelineEnricherHub(listOf(PluginWidgetEnricher(service))),
+                    itemTransformStages = listOf(cancellingNonSuspendingStage),
+                )
+            val snapshot =
+                RawPagingSnapshot(
+                    sourceGeneration = 1L,
+                    items =
+                        ItemSnapshotList(
+                            0,
+                            0,
+                            listOf("first", "second", "third").map { TimelineRecord.Raw(createSamplePost(id = it)) },
+                        ),
+                    loadState = notLoadingCombinedStates(),
+                )
+            val emissions = mutableListOf<ProcessedTimelineSnapshot>()
+            collectorJob =
+                launch(UnconfinedTestDispatcher(testScheduler), start = CoroutineStart.LAZY) {
+                    pipeline.process(flowOf(snapshot), UnconfinedTestDispatcher(testScheduler)).toList(emissions)
+                }
+
+            collectorJob.start()
+            collectorJob.join()
+            assertEquals(listOf("first"), visited)
+            assertTrue(service.submittedKeys.isEmpty())
+            assertTrue(emissions.isEmpty())
         }
 
     @Test
