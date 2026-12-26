@@ -314,15 +314,7 @@ struct MangaDetailContentView: View {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button {
                         if let loadedDetail, let shareURL {
-                            onNavigate(
-                                .statusShareSheet(
-                                    loadedDetail.accountType,
-                                    loadedDetail.mangaKey,
-                                    shareURL,
-                                    nil,
-                                    nil
-                                )
-                            )
+                            openShareSheet(detail: loadedDetail, url: shareURL)
                         }
                     } label: {
                         Image(systemName: "square.and.arrow.up")
@@ -371,52 +363,91 @@ struct MangaDetailContentView: View {
         }
     }
 
+    enum MoreMenuItem: Hashable {
+        case share
+        case openInBrowser
+        case refresh
+    }
+
+    static func moreMenuItems(
+        includesShare: Bool,
+        hasLoadedDetail: Bool,
+        shareURL: String?
+    ) -> [MoreMenuItem] {
+        var items: [MoreMenuItem] = []
+        if includesShare, hasLoadedDetail, shareURL != nil {
+            items.append(.share)
+        }
+        items.append(.openInBrowser)
+        items.append(.refresh)
+        return items
+    }
+
+    private func openShareSheet(detail: UiMangaDetail, url: String) {
+        onNavigate(
+            .statusShareSheet(
+                detail.accountType,
+                detail.mangaKey,
+                url,
+                nil,
+                nil
+            )
+        )
+    }
+
+    private func openChapter(_ chapter: UiMangaChapter, detail: UiMangaDetail) {
+        if chapter.locked {
+            lockedPromptChapter = chapter
+        } else {
+            onNavigate(.mangaReader(detail.accountType, detail.mangaKey, chapter.id, nil))
+        }
+    }
+
     private func moreToolbarMenu(includesShare: Bool) -> some View {
-        Menu {
-            if includesShare {
-                Button {
-                    if let loadedDetail, let shareURL {
-                        onNavigate(
-                            .statusShareSheet(
-                                loadedDetail.accountType,
-                                loadedDetail.mangaKey,
-                                shareURL,
-                                nil,
-                                nil
-                            )
+        let items = Self.moreMenuItems(
+            includesShare: includesShare,
+            hasLoadedDetail: loadedDetail != nil,
+            shareURL: shareURL
+        )
+        return Menu {
+            ForEach(items, id: \.self) { item in
+                switch item {
+                case .share:
+                    Button {
+                        if let loadedDetail, let shareURL {
+                            openShareSheet(detail: loadedDetail, url: shareURL)
+                        }
+                    } label: {
+                        Label(
+                            FlareAppleUILocalization.string("fx_share", fallback: "Share"),
+                            systemImage: "square.and.arrow.up"
                         )
                     }
-                } label: {
-                    Label(
-                        FlareAppleUILocalization.string("fx_share", fallback: "Share"),
-                        systemImage: "square.and.arrow.up"
-                    )
+                case .openInBrowser:
+                    Button {
+                        if let shareURL {
+                            openExternal(shareURL)
+                        }
+                    } label: {
+                        Label(
+                            FlareAppleUILocalization.string(
+                                "manga_open_in_browser",
+                                fallback: "Open in browser"
+                            ),
+                            systemImage: "safari"
+                        )
+                    }
+                    .disabled(shareURL == nil)
+                case .refresh:
+                    Button {
+                        onRefresh()
+                    } label: {
+                        Label(
+                            FlareAppleUILocalization.string("Refresh", fallback: "Refresh"),
+                            systemImage: "arrow.clockwise"
+                        )
+                    }
                 }
-                .disabled(loadedDetail == nil || shareURL == nil)
-            }
-
-            Button {
-                if let shareURL {
-                    openExternal(shareURL)
-                }
-            } label: {
-                Label(
-                    FlareAppleUILocalization.string(
-                        "manga_open_in_browser",
-                        fallback: "Open in browser"
-                    ),
-                    systemImage: "safari"
-                )
-            }
-            .disabled(shareURL == nil)
-
-            Button {
-                onRefresh()
-            } label: {
-                Label(
-                    FlareAppleUILocalization.string("Refresh", fallback: "Refresh"),
-                    systemImage: "arrow.clockwise"
-                )
             }
             .disabled(isRefreshing)
         } label: {
@@ -632,20 +663,14 @@ struct MangaDetailContentView: View {
             .listRowBackground(Color.clear)
         } else {
             ForEach(Array(chapters.enumerated()), id: \.element.chapter.id) { index, item in
-                let markToggleLabel = item.isRead
-                    ? FlareAppleUILocalization.string("manga_detail_mark_unread", fallback: "Mark as unread")
-                    : FlareAppleUILocalization.string("manga_detail_mark_read", fallback: "Mark as read")
+                let markToggleLabel = IOSMangaChapterFormatting.markToggleLabel(isRead: item.isRead)
 
                 IOSMangaChapterRowView(
                     item: item,
                     index: index,
                     totalCount: chapters.count,
                     onClick: {
-                        if item.chapter.locked {
-                            lockedPromptChapter = item.chapter
-                        } else {
-                            onNavigate(.mangaReader(detail.accountType, detail.mangaKey, item.chapter.id, nil))
-                        }
+                        openChapter(item.chapter, detail: detail)
                     }
                 )
                 .listRowSeparator(.hidden)
@@ -670,31 +695,14 @@ struct MangaDetailContentView: View {
                     .tint(item.isRead ? .secondary : .accentColor)
                 }
                 .contextMenu {
-                    Button {
-                        onSetChapterRead(item.chapter.id, !item.isRead)
-                    } label: {
-                        Label(
-                            markToggleLabel,
-                            systemImage: item.isRead ? "circle" : "checkmark.circle"
-                        )
-                    }
-
-                    if let openUrl = MangaDetailFormatting.resolveLockedChapterURL(
-                        chapter: item.chapter,
-                        detailURL: detail.url
-                    ) {
-                        Button {
-                            openExternal(openUrl)
-                        } label: {
-                            Label(
-                                FlareAppleUILocalization.string(
-                                    "manga_open_in_browser",
-                                    fallback: "Open in browser"
-                                ),
-                                systemImage: "safari"
-                            )
-                        }
-                    }
+                    IOSMangaChapterContextMenuItems(
+                        item: item,
+                        detailURL: detail.url,
+                        onSetRead: { isRead in
+                            onSetChapterRead(item.chapter.id, isRead)
+                        },
+                        onOpenExternal: openExternal
+                    )
                 }
                 .accessibilityAction(named: Text(verbatim: markToggleLabel)) {
                     onSetChapterRead(item.chapter.id, !item.isRead)
@@ -785,11 +793,7 @@ struct MangaDetailContentView: View {
                                                     item: item,
                                                     detailURL: detail.url,
                                                     onClick: {
-                                                        if item.chapter.locked {
-                                                            lockedPromptChapter = item.chapter
-                                                        } else {
-                                                            onNavigate(.mangaReader(detail.accountType, detail.mangaKey, item.chapter.id, nil))
-                                                        }
+                                                        openChapter(item.chapter, detail: detail)
                                                     },
                                                     onSetRead: { isRead in
                                                         onSetChapterRead(item.chapter.id, isRead)

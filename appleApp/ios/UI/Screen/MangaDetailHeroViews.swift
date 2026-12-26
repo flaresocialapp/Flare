@@ -7,7 +7,7 @@ import SwiftUIBackports
 
 enum IOSMangaHeroMetadataSegment: Identifiable {
     case status(String)
-    case updatedAt(UiDateTime)
+    case updatedAt(UiDateTime, Date)
     case readProgress(String)
 
     var id: String {
@@ -19,6 +19,14 @@ enum IOSMangaHeroMetadataSegment: Identifiable {
         case .readProgress:
             return "readProgress"
         }
+    }
+}
+
+struct IOSMangaExpandedTagFramesPreferenceKey: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }
 
@@ -67,8 +75,8 @@ struct IOSMangaHeroHeaderView: View {
         if let status {
             segments.append(.status(status.localizedLabel))
         }
-        if let updatedAt, updatedAt.displayDate != nil {
-            segments.append(.updatedAt(updatedAt))
+        if let updatedAt, let displayDate = updatedAt.displayDate {
+            segments.append(.updatedAt(updatedAt, displayDate))
         }
         if let progress = MangaDetailFormatting.readProgressSummary(
             readCount: readCount,
@@ -130,17 +138,13 @@ struct IOSMangaHeroHeaderView: View {
             switch segment {
             case .status(let label):
                 piece = Text(verbatim: label)
-            case .updatedAt(let updatedAt):
-                if let date = updatedAt.displayDate {
-                    if updatedAt.shouldShowFull {
-                        piece = Text(date, style: .date)
-                    } else if absoluteTimestamp {
-                        piece = Text(verbatim: updatedAt.absolute)
-                    } else {
-                        piece = Text(date, style: .relative)
-                    }
+            case .updatedAt(let updatedAt, let date):
+                if updatedAt.shouldShowFull {
+                    piece = Text(date, style: .date)
+                } else if absoluteTimestamp {
+                    piece = Text(verbatim: updatedAt.absolute)
                 } else {
-                    piece = nil
+                    piece = Text(date, style: .relative)
                 }
             case .readProgress(let summary):
                 piece = Text(verbatim: summary)
@@ -321,16 +325,13 @@ struct IOSMangaEditorialSynopsisAndTagsView: View {
 
     let detail: UiMangaDetail
     let translation: (any MangaTranslatePresenterState)?
-    let onTagClick: ((UiMangaTag) -> Void)?
 
     init(
         detail: UiMangaDetail,
-        translation: (any MangaTranslatePresenterState)? = nil,
-        onTagClick: ((UiMangaTag) -> Void)? = nil
+        translation: (any MangaTranslatePresenterState)? = nil
     ) {
         self.detail = detail
         self.translation = translation
-        self.onTagClick = onTagClick
     }
 
     private var hasSynopsis: Bool {
@@ -400,28 +401,25 @@ struct IOSMangaEditorialSynopsisAndTagsView: View {
     private func tagChips(for group: UiMangaTagGroup) -> some View {
         MangaFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
             ForEach(Array(group.tags.enumerated()), id: \.offset) { _, tag in
-                let isClickable = onTagClick != nil || !(tag.clickEvent is ClickEventNoop)
+                let tagKey = "\(group.id):\(tag.name)"
+                let isClickable = !(tag.clickEvent is ClickEventNoop)
                 if isClickable {
                     Button {
-                        if let onTagClick {
-                            onTagClick(tag)
-                        } else {
-                            tag.onClicked(ClickContext(launcher: AppleUriLauncher(openUrl: openURL)))
-                        }
+                        tag.onClicked(ClickContext(launcher: AppleUriLauncher(openUrl: openURL)))
                     } label: {
-                        neutralTagChip(tag.name)
+                        neutralTagChip(tag.name, tagKey: tagKey)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("manga_tag_\(group.id)_\(tag.name)")
                 } else {
-                    neutralTagChip(tag.name)
+                    neutralTagChip(tag.name, tagKey: tagKey)
                         .accessibilityIdentifier("manga_tag_\(group.id)_\(tag.name)")
                 }
             }
         }
     }
 
-    private func neutralTagChip(_ name: String) -> some View {
+    private func neutralTagChip(_ name: String, tagKey: String) -> some View {
         Text(verbatim: name)
             .font(.caption)
             .flarePrimaryText()
@@ -431,6 +429,14 @@ struct IOSMangaEditorialSynopsisAndTagsView: View {
             .overlay {
                 Capsule()
                     .strokeBorder(Color.flareSeparator.opacity(0.45), lineWidth: 0.5)
+            }
+            .background {
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: IOSMangaExpandedTagFramesPreferenceKey.self,
+                        value: [tagKey: proxy.frame(in: .global)]
+                    )
+                }
             }
     }
 }

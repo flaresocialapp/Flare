@@ -68,10 +68,7 @@ public struct StatusActionsView: View {
     public var body: some View {
         Group {
             let metrics = StatusActionLayoutMetrics(fontSize: bodyFontSize, scale: displayScale, isPostAction: !useText)
-            let actions = resolvedData.filter { action in
-                if case .divider = onEnum(of: action) { return useText }
-                return true
-            }
+            let actions = useText ? resolvedData : Self.visibleNonDividerActions(from: resolvedData)
             if useText {
                 ForEach(0..<actions.count, id: \.self) { index in
                     StatusActionView(data: actions[index], useText: true, isFixedWidth: false,

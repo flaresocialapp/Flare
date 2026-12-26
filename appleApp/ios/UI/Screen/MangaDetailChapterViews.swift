@@ -35,13 +35,31 @@ struct IOSMangaChaptersHeaderView: View {
     let onSelectGroup: (String) -> Void
     let onToggleSort: () -> Void
 
-    private var selectedGroupLabel: String {
-        let active = chapterGroups.first(where: { $0.id == selectedGroupId }) ?? chapterGroups.first
-        let trimmed = active?.title?.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let trimmed, !trimmed.isEmpty {
-            return trimmed
+    struct GroupMenuOption: Equatable {
+        let id: String
+        let label: String
+        let isSelected: Bool
+    }
+
+    var groupMenuOptions: [GroupMenuOption] {
+        chapterGroups.map { group in
+            GroupMenuOption(
+                id: group.id,
+                label: groupLabel(for: group),
+                isSelected: group.id == selectedGroupId
+            )
         }
-        return active?.id ?? ""
+    }
+
+    func selectGroup(_ groupId: String) {
+        onSelectGroup(groupId)
+    }
+
+    private var selectedGroupLabel: String {
+        guard let active = chapterGroups.first(where: { $0.id == selectedGroupId }) ?? chapterGroups.first else {
+            return ""
+        }
+        return groupLabel(for: active)
     }
 
     private var singleGroupLabel: String? {
@@ -97,18 +115,17 @@ struct IOSMangaChaptersHeaderView: View {
         HStack(spacing: 8) {
             if chapterGroups.count > 1 {
                 Menu {
-                    ForEach(chapterGroups, id: \.id) { group in
-                        let label = groupLabel(for: group)
+                    ForEach(groupMenuOptions, id: \.id) { option in
                         Button {
-                            onSelectGroup(group.id)
+                            selectGroup(option.id)
                         } label: {
-                            if group.id == selectedGroupId {
-                                Label(label, systemImage: "checkmark")
+                            if option.isSelected {
+                                Label(option.label, systemImage: "checkmark")
                             } else {
-                                Text(verbatim: label)
+                                Text(verbatim: option.label)
                             }
                         }
-                        .accessibilityIdentifier("manga_chapter_group_\(group.id)")
+                        .accessibilityIdentifier("manga_chapter_group_\(option.id)")
                     }
                 } label: {
                     HStack(spacing: 4) {
@@ -219,6 +236,49 @@ struct IOSMangaChapterRowView: View {
     }
 }
 
+enum IOSMangaChapterFormatting {
+    static func markToggleLabel(isRead: Bool) -> String {
+        isRead
+            ? FlareAppleUILocalization.string("manga_detail_mark_unread", fallback: "Mark as unread")
+            : FlareAppleUILocalization.string("manga_detail_mark_read", fallback: "Mark as read")
+    }
+}
+
+struct IOSMangaChapterContextMenuItems: View {
+    let item: UiMangaChapterItem
+    let detailURL: String?
+    let onSetRead: (Bool) -> Void
+    let onOpenExternal: (String) -> Void
+
+    var body: some View {
+        Button {
+            onSetRead(!item.isRead)
+        } label: {
+            Label(
+                IOSMangaChapterFormatting.markToggleLabel(isRead: item.isRead),
+                systemImage: item.isRead ? "circle" : "checkmark.circle"
+            )
+        }
+
+        if let openUrl = MangaDetailFormatting.resolveLockedChapterURL(
+            chapter: item.chapter,
+            detailURL: detailURL
+        ) {
+            Button {
+                onOpenExternal(openUrl)
+            } label: {
+                Label(
+                    FlareAppleUILocalization.string(
+                        "manga_open_in_browser",
+                        fallback: "Open in browser"
+                    ),
+                    systemImage: "safari"
+                )
+            }
+        }
+    }
+}
+
 struct IOSMangaChapterGridCardView: View {
     let item: UiMangaChapterItem
     let detailURL: String?
@@ -227,13 +287,7 @@ struct IOSMangaChapterGridCardView: View {
     let onOpenExternal: (String) -> Void
 
     private var markToggleLabel: String {
-        item.isRead
-            ? FlareAppleUILocalization.string("manga_detail_mark_unread", fallback: "Mark as unread")
-            : FlareAppleUILocalization.string("manga_detail_mark_read", fallback: "Mark as read")
-    }
-
-    private var resolvedOpenURL: String? {
-        MangaDetailFormatting.resolveLockedChapterURL(chapter: item.chapter, detailURL: detailURL)
+        IOSMangaChapterFormatting.markToggleLabel(isRead: item.isRead)
     }
 
     var body: some View {
@@ -258,28 +312,12 @@ struct IOSMangaChapterGridCardView: View {
                 )
         }
         .contextMenu {
-            Button {
-                onSetRead(!item.isRead)
-            } label: {
-                Label(
-                    markToggleLabel,
-                    systemImage: item.isRead ? "circle" : "checkmark.circle"
-                )
-            }
-
-            if let openUrl = resolvedOpenURL {
-                Button {
-                    onOpenExternal(openUrl)
-                } label: {
-                    Label(
-                        FlareAppleUILocalization.string(
-                            "manga_open_in_browser",
-                            fallback: "Open in browser"
-                        ),
-                        systemImage: "safari"
-                    )
-                }
-            }
+            IOSMangaChapterContextMenuItems(
+                item: item,
+                detailURL: detailURL,
+                onSetRead: onSetRead,
+                onOpenExternal: onOpenExternal
+            )
         }
         .accessibilityAction(named: Text(verbatim: markToggleLabel)) {
             onSetRead(!item.isRead)
