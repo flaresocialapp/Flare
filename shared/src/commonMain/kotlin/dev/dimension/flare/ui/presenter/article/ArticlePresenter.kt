@@ -5,13 +5,9 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.paging.PagingData
-import androidx.paging.cachedIn
 import dev.dimension.flare.common.PagingState
-import dev.dimension.flare.common.collectAsPagingItems
 import dev.dimension.flare.common.emptyFlow
-import dev.dimension.flare.common.toPagingState
 import dev.dimension.flare.data.database.cache.CacheDatabase
 import dev.dimension.flare.data.database.cache.mapper.saveToDatabase
 import dev.dimension.flare.data.datasource.microblog.MicroblogDataSource
@@ -35,7 +31,9 @@ import dev.dimension.flare.ui.model.flattenUiState
 import dev.dimension.flare.ui.model.takeSuccess
 import dev.dimension.flare.ui.model.withProxy
 import dev.dimension.flare.ui.presenter.PresenterBase
-import dev.dimension.flare.ui.presenter.home.detailPagingFlow
+import dev.dimension.flare.ui.presenter.pipeline.detailPagingFlow
+import dev.dimension.flare.ui.presenter.pipeline.failingRemoteLoader
+import dev.dimension.flare.ui.presenter.pipeline.rememberDetailPagingStateFromFactories
 import dev.dimension.flare.ui.render.toUi
 import dev.dimension.flare.ui.route.DeeplinkRoute
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -63,14 +61,14 @@ public class ArticlePresenter(
         }
     }
 
-    private val commentsFlow by lazy {
-        articleCommentsFlow(
-            dataSources =
-                serviceFlow.map { service ->
-                    service.capabilities.article
-                },
-            articleKey = articleKey,
-        )
+    private val commentsLoaderFactoryFlow by lazy {
+        serviceFlow.map { service ->
+            {
+                service.capabilities.article
+                    ?.articleComments(articleKey)
+                    ?: failingRemoteLoader(IllegalStateException("Current service does not support article data source"))
+            }
+        }
     }
 
     @Immutable
@@ -82,13 +80,8 @@ public class ArticlePresenter(
 
     @Composable
     override fun body(): State {
-        val scope = rememberCoroutineScope()
         val articleState by articleStateFlow.flattenUiState()
-        val comments =
-            remember(commentsFlow, scope) {
-                commentsFlow.cachedIn(scope)
-            }.collectAsPagingItems()
-                .toPagingState()
+        val comments = rememberDetailPagingStateFromFactories(loaderFactoryFlow = commentsLoaderFactoryFlow)
         LaunchedEffect(accountType, articleKey, articleState) {
             articleState
                 .takeSuccess()

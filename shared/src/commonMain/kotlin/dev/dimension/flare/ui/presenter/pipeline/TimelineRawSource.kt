@@ -152,15 +152,15 @@ internal class GapController(
 
 @OptIn(ExperimentalPagingApi::class)
 internal class TimelineRawSource(
-    private val database: CacheDatabase,
-    private val appDataStore: AppDataStore,
-    private val settingsRepository: SettingsRepository,
-    private val refreshSessions: HomeTimelineRefreshSessions,
-    private val sharedHomeCacheResolverProvider: () -> SharedHomeCacheResolver?,
-    private val inAppNotification: InAppNotification,
-    private val appScope: CoroutineScope,
-    private val isHomeTimeline: Boolean,
-    private val timelineTabItemId: String?,
+    private val database: CacheDatabase? = null,
+    private val appDataStore: AppDataStore? = null,
+    private val settingsRepository: SettingsRepository? = null,
+    private val refreshSessions: HomeTimelineRefreshSessions? = null,
+    private val sharedHomeCacheResolverProvider: () -> SharedHomeCacheResolver? = { null },
+    private val inAppNotification: InAppNotification? = null,
+    private val appScope: CoroutineScope? = null,
+    private val isHomeTimeline: Boolean = false,
+    private val timelineTabItemId: String? = null,
     private val sourceActive: Flow<Boolean> = flowOf(true),
     private val sourceAccounts: Set<MicroBlogKey> = emptySet(),
     private val ingestPipeline: TimelineIngestPipeline = TimelineIngestPipeline.Default,
@@ -176,6 +176,7 @@ internal class TimelineRawSource(
         rememberPosition: Boolean,
         scope: CoroutineScope,
         enricherHub: TimelineEnricherHub,
+        remoteLoaderFactory: (() -> RemoteLoader<UiTimelineV2>)? = null,
     ): Flow<PagingData<TimelineRecord>> =
         when (remoteLoader) {
             is NotSupportRemoteLoader<UiTimelineV2> -> {
@@ -192,7 +193,7 @@ internal class TimelineRawSource(
             }
 
             else -> {
-                networkPager(remoteLoader).cachedIn(scope)
+                networkPager(remoteLoader, remoteLoaderFactory).cachedIn(scope)
             }
         }
 
@@ -203,12 +204,15 @@ internal class TimelineRawSource(
         enricherHub: TimelineEnricherHub,
     ): Flow<PagingData<TimelineRecord>> =
         flow {
+            val cacheDatabase = checkNotNull(database) { "CacheDatabase is required for cacheable timeline loaders" }
             val allowLongText = allowLongTextTranslationDisplay(loader)
             val pageCache = TimelineDbPageCache()
             val notifyError: (Throwable) -> Unit = { error ->
                 if (error is LoginExpiredException) {
-                    scope.launch(Dispatchers.Main.immediate) {
-                        inAppNotification.onError(Message.LoginExpired, error)
+                    inAppNotification?.let { notification ->
+                        scope.launch(Dispatchers.Main.immediate) {
+                            notification.onError(Message.LoginExpired, error)
+                        }
                     }
                 }
             }
@@ -216,7 +220,7 @@ internal class TimelineRawSource(
                 if (loader is PostContextLoader) {
                     PostContextRemoteMediator(
                         loader = loader,
-                        database = database,
+                        database = cacheDatabase,
                         notifyError = notifyError,
                         ingestPipeline = ingestPipeline,
                         onBatchPersisted = { rows ->
@@ -226,7 +230,7 @@ internal class TimelineRawSource(
                 } else {
                     TimelineRemoteMediator(
                         loader = loader,
-                        database = database,
+                        database = cacheDatabase,
                         allowLongText = allowLongText,
                         notifyError = notifyError,
                         retainHistory = if (isHomeTimeline) rememberPosition else null,
@@ -235,14 +239,14 @@ internal class TimelineRawSource(
                         accountKeys = sourceAccounts,
                         refreshSession =
                             if (isHomeTimeline && timelineTabItemId != null) {
-                                refreshSessions.forTimeline(timelineTabItemId, loader.pagingKey)
+                                checkNotNull(refreshSessions).forTimeline(timelineTabItemId, loader.pagingKey)
                             } else {
                                 null
                             },
                         refreshOnInitialize = {
                             !rememberPosition &&
                                 shouldRefreshTimelineOnInitialize(isHomeTimeline) {
-                                    settingsRepository.appSettings.first().refreshHomeTimelineOnLaunch
+                                    checkNotNull(settingsRepository).appSettings.first().refreshHomeTimelineOnLaunch
                                 }
                         },
                         ingestPipeline = ingestPipeline,
@@ -254,18 +258,23 @@ internal class TimelineRawSource(
             onGapLoaderChanged(mediator as? GapLoader)
             val reading =
                 if (rememberPosition) {
+                    val dataStore = checkNotNull(appDataStore)
+                    val settings = checkNotNull(settingsRepository)
+                    val scopeForPrefs = checkNotNull(appScope)
                     TimelineViewport(
-                        appDataStore.homeTimelinePreferences,
+                        dataStore.homeTimelinePreferences,
                         loader.pagingKey,
                         checkNotNull(timelineTabItemId),
-                        appScope,
-                        canSave = { sourceActive.first() && settingsRepository.appSettings.first().rememberHomeTimelinePosition },
+                        scopeForPrefs,
+                        canSave = { sourceActive.first() && settings.appSettings.first().rememberHomeTimelinePosition },
                     )
                 } else {
                     null
                 }
             onViewportChanged(reading)
-            onStartupRefreshChanged(reading != null && settingsRepository.appSettings.first().refreshHomeTimelineOnLaunch)
+            onStartupRefreshChanged(
+                reading != null && checkNotNull(settingsRepository).appSettings.first().refreshHomeTimelineOnLaunch,
+            )
             val source = AtomicReference<OffsetFromStartPagingSource<TimelineRecord>?>(null)
             val remoteMediator =
                 if (reading == null) {
@@ -275,7 +284,7 @@ internal class TimelineRawSource(
                         delegate = mediator,
                         viewport = reading,
                         pageCache = pageCache,
-                        database = database,
+                        database = cacheDatabase,
                         pagingKey = loader.pagingKey,
                         activeSource = source::load,
                         onInitialRefreshLaunched = { onStartupRefreshChanged(false) },
@@ -297,7 +306,7 @@ internal class TimelineRawSource(
                                         }
                                     }
                                 }
-                            val dbPageLoader = TimelineDbPageLoader(database, loader.pagingKey, pageCache, initialRestoreTarget)
+                            val dbPageLoader = TimelineDbPageLoader(cacheDatabase, loader.pagingKey, pageCache, initialRestoreTarget)
                             OffsetFromStartPagingSource(TimelineRecordPageLoader(dbPageLoader)).also(source::store)
                         },
                     ).flow,
@@ -307,15 +316,22 @@ internal class TimelineRawSource(
             }
         }
 
-    private fun networkPager(loader: RemoteLoader<UiTimelineV2>): Flow<PagingData<TimelineRecord>> =
-        Pager(
+    private fun networkPager(
+        loader: RemoteLoader<UiTimelineV2>,
+        loaderFactory: (() -> RemoteLoader<UiTimelineV2>)? = null,
+    ): Flow<PagingData<TimelineRecord>> {
+        var firstLoader: RemoteLoader<UiTimelineV2>? = loader
+        return Pager(
             config = pagingConfig,
             pagingSourceFactory = {
+                val currentLoader = firstLoader ?: loaderFactory?.invoke() ?: loader
+                firstLoader = null
                 TimelineRecordPagingSourceAdapter(
-                    loader.toTimelinePagingSource(ingestPipeline = ingestPipeline),
+                    currentLoader.toTimelinePagingSource(ingestPipeline = ingestPipeline),
                 )
             },
         ).flow
+    }
 }
 
 private class TimelineRecordPageLoader(

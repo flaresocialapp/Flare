@@ -14,13 +14,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.paging.LoadState
-import androidx.paging.cachedIn
 import dev.dimension.flare.common.CacheState
 import dev.dimension.flare.common.PagingState
-import dev.dimension.flare.common.collectAsPagingItems
 import dev.dimension.flare.common.isRefreshing
 import dev.dimension.flare.common.refreshSuspend
-import dev.dimension.flare.common.toPagingState
 import dev.dimension.flare.data.database.cache.CacheDatabase
 import dev.dimension.flare.data.database.cache.mapper.saveToDatabase
 import dev.dimension.flare.data.datasource.microblog.capabilities
@@ -47,7 +44,7 @@ import dev.dimension.flare.ui.model.takeSuccess
 import dev.dimension.flare.ui.model.toUi
 import dev.dimension.flare.ui.model.withProxy
 import dev.dimension.flare.ui.presenter.PresenterBase
-import dev.dimension.flare.ui.presenter.home.detailPagingFlow
+import dev.dimension.flare.ui.presenter.pipeline.rememberDetailPagingStateFromFactories
 import dev.dimension.flare.ui.render.toUi
 import dev.dimension.flare.ui.route.DeeplinkRoute
 import kotlinx.collections.immutable.ImmutableList
@@ -320,13 +317,16 @@ public class MangaDetailPresenter(
 
         val supportsComments = currentDataSource?.supportsComments == true
         val supportsRecommendations = currentDataSource?.supportsRecommendations == true
-        val detailPagingScope = key(currentDataSource, effectiveMangaKey, hasLoadedDetail) { rememberCoroutineScope() }
 
         val comments =
             if (supportsComments && hasLoadedDetail) {
-                remember(detailPagingScope) {
-                    detailPagingFlow { currentDataSource.mangaComments(effectiveMangaKey) }.cachedIn(detailPagingScope)
-                }.collectAsPagingItems().toPagingState()
+                key(currentDataSource, effectiveMangaKey, hasLoadedDetail) {
+                    val loaderFactoryFlow =
+                        remember(currentDataSource, effectiveMangaKey) {
+                            flow { emit { currentDataSource.mangaComments(effectiveMangaKey) } }
+                        }
+                    rememberDetailPagingStateFromFactories(loaderFactoryFlow = loaderFactoryFlow)
+                }
             } else if (supportsComments && detailState is UiState.Loading) {
                 remember { PagingState.Loading() }
             } else {
@@ -335,9 +335,13 @@ public class MangaDetailPresenter(
 
         val recommendations =
             if (supportsRecommendations && hasLoadedDetail) {
-                remember(detailPagingScope) {
-                    detailPagingFlow { currentDataSource.mangaRecommendations(effectiveMangaKey) }.cachedIn(detailPagingScope)
-                }.collectAsPagingItems().toPagingState()
+                key(currentDataSource, effectiveMangaKey, hasLoadedDetail) {
+                    val loaderFactoryFlow =
+                        remember(currentDataSource, effectiveMangaKey) {
+                            flow { emit { currentDataSource.mangaRecommendations(effectiveMangaKey) } }
+                        }
+                    rememberDetailPagingStateFromFactories(loaderFactoryFlow = loaderFactoryFlow)
+                }
             } else if (supportsRecommendations && detailState is UiState.Loading) {
                 remember { PagingState.Loading() }
             } else {

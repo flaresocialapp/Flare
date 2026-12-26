@@ -1,11 +1,9 @@
 package dev.dimension.flare.ui.presenter
 
-import androidx.paging.Pager
-import androidx.paging.PagingConfig
-import androidx.paging.PagingData
-import androidx.paging.cachedIn
-import androidx.paging.testing.asPagingSourceFactory
-import androidx.paging.testing.asSnapshot
+import androidx.paging.CombinedLoadStates
+import androidx.paging.ItemSnapshotList
+import androidx.paging.LoadState
+import androidx.paging.LoadStates
 import androidx.room3.Room
 import app.cash.molecule.RecompositionMode
 import app.cash.molecule.moleculeFlow
@@ -29,7 +27,6 @@ import dev.dimension.flare.data.datasource.microblog.paging.ItemAccessObserver
 import dev.dimension.flare.data.datasource.microblog.paging.PagingRequest
 import dev.dimension.flare.data.datasource.microblog.paging.PagingResult
 import dev.dimension.flare.data.datasource.microblog.paging.RemoteLoader
-import dev.dimension.flare.data.datasource.microblog.paging.toTimelinePagingSource
 import dev.dimension.flare.data.datastore.AppDataStore
 import dev.dimension.flare.data.io.OkioFileStorage
 import dev.dimension.flare.data.model.tab.TimelinePresenterFactory
@@ -70,6 +67,11 @@ import dev.dimension.flare.ui.model.createSamplePost
 import dev.dimension.flare.ui.model.pluginPostEntityKey
 import dev.dimension.flare.ui.model.takeSuccess
 import dev.dimension.flare.ui.presenter.home.TimelinePresenter
+import dev.dimension.flare.ui.presenter.pipeline.ProcessedTimelineSnapshot
+import dev.dimension.flare.ui.presenter.pipeline.RawPagingSnapshot
+import dev.dimension.flare.ui.presenter.pipeline.TimelinePipelineFactory
+import dev.dimension.flare.ui.presenter.pipeline.TimelineRecord
+import dev.dimension.flare.ui.presenter.pipeline.rememberBoundTimelineItems
 import dev.dimension.flare.ui.presenter.status.StatusContextPresenter
 import dev.dimension.flare.ui.render.toUi
 import dev.dimension.flare.ui.route.DeeplinkRoute
@@ -92,10 +94,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -260,26 +264,42 @@ class TimelinePluginWidgetPresenterTest {
                             ),
                     )
 
-                val sourceFlow =
-                    Pager(PagingConfig(pageSize = 20)) {
-                        object : RemoteLoader<UiTimelineV2> {
-                            override suspend fun load(
-                                pageSize: Int,
-                                request: PagingRequest,
-                            ): PagingResult<UiTimelineV2> =
-                                PagingResult(
-                                    data = listOf(gapItem, replyItem, standalonePost),
-                                    endOfPaginationReached = true,
-                                )
-                        }.toTimelinePagingSource()
-                    }.flow.cachedIn(backgroundScope)
+                val rawSnapshot =
+                    RawPagingSnapshot(
+                        sourceGeneration = 1L,
+                        items =
+                            ItemSnapshotList(
+                                placeholdersBefore = 0,
+                                placeholdersAfter = 0,
+                                items = listOf(gapItem, replyItem, standalonePost).map(TimelineRecord::Raw),
+                            ),
+                        loadState =
+                            LoadStates(
+                                refresh = LoadState.NotLoading(endOfPaginationReached = true),
+                                prepend = LoadState.NotLoading(endOfPaginationReached = true),
+                                append = LoadState.NotLoading(endOfPaginationReached = true),
+                            ).let { CombinedLoadStates(it.refresh, it.prepend, it.append, it) },
+                    )
 
-                assertSame(sourceFlow, sourceFlow.bindPluginWidgets(null, backgroundScope))
+                val nullServicePipeline = TimelinePipelineFactory.createPluginOverlayOnly(null)
+                val passThrough =
+                    nullServicePipeline
+                        .process(flowOf(rawSnapshot), UnconfinedTestDispatcher(testScheduler))
+                        .first()
+                assertEquals(3, passThrough.entries.size)
+                assertSame(gapItem, passThrough.entries[0].item)
+                assertSame(replyItem, passThrough.entries[1].item)
+                assertSame(standalonePost, passThrough.entries[2].item)
 
                 val fakeService = FakeDelayedTimelineProcessorService()
-                val boundFlow = sourceFlow.bindPluginWidgets(fakeService, backgroundScope)
+                val pipeline = TimelinePipelineFactory.createPluginOverlayOnly(fakeService)
+                val emissions = mutableListOf<ProcessedTimelineSnapshot>()
+                val job =
+                    launch(UnconfinedTestDispatcher(testScheduler)) {
+                        pipeline.process(flowOf(rawSnapshot), UnconfinedTestDispatcher(testScheduler)).toList(emissions)
+                    }
 
-                val initialSnapshot = boundFlow.asSnapshot()
+                val initialSnapshot = emissions.first().entries.map { it.item }
                 assertEquals(3, initialSnapshot.size)
                 assertEquals(gapItem.statusKey, (initialSnapshot[0] as UiTimelineV2.Gap).statusKey)
                 val initialReply = initialSnapshot[1] as UiTimelineV2.TimelinePostItem
@@ -300,7 +320,7 @@ class TimelinePluginWidgetPresenterTest {
                 fakeService.emitCards(parentPost, listOf(parentCard))
                 fakeService.emitCards(replyPost, listOf(replyCard))
 
-                val updatedSnapshot = boundFlow.asSnapshot()
+                val updatedSnapshot = emissions.last().entries.map { it.item }
                 assertEquals(listOf(replyPost.statusKey, parentPost.statusKey, standalonePost.statusKey), fakeService.submittedKeys)
                 val updatedReply = updatedSnapshot[1] as UiTimelineV2.TimelinePostItem
                 assertEquals(listOf("reply-card"), updatedReply.displayPost.pluginWidgets.map { it.id })
@@ -311,6 +331,7 @@ class TimelinePluginWidgetPresenterTest {
                         .displayPost.pluginWidgets
                         .map { it.id },
                 )
+                job.cancel()
             } finally {
                 stopKoin()
             }
@@ -322,22 +343,44 @@ class TimelinePluginWidgetPresenterTest {
             startKoin { modules(module { testSingle<PlatformFormatter> { TestFormatter() } }) }
             try {
                 val posts = List(1_025) { index -> createSamplePost(id = "row-$index") }
-                val items: List<UiTimelineV2> = posts
                 val service = FakeDelayedTimelineProcessorService()
-                val timeline =
-                    Pager(PagingConfig(pageSize = posts.size), pagingSourceFactory = items.asPagingSourceFactory())
-                        .flow
-                        .cachedIn(backgroundScope)
-                        .bindPluginWidgets(service, backgroundScope)
+                val pipeline = TimelinePipelineFactory.createPluginOverlayOnly(service)
+                val rawSnapshot =
+                    RawPagingSnapshot(
+                        sourceGeneration = 1L,
+                        items =
+                            ItemSnapshotList(
+                                placeholdersBefore = 0,
+                                placeholdersAfter = 0,
+                                items = posts.map(TimelineRecord::Raw),
+                            ),
+                        loadState =
+                            LoadStates(
+                                refresh = LoadState.NotLoading(endOfPaginationReached = true),
+                                prepend = LoadState.NotLoading(endOfPaginationReached = true),
+                                append = LoadState.NotLoading(endOfPaginationReached = true),
+                            ).let { CombinedLoadStates(it.refresh, it.prepend, it.append, it) },
+                    )
+                val emissions = mutableListOf<ProcessedTimelineSnapshot>()
+                val job =
+                    launch(UnconfinedTestDispatcher(testScheduler)) {
+                        pipeline.process(flowOf(rawSnapshot), UnconfinedTestDispatcher(testScheduler)).toList(emissions)
+                    }
 
-                assertEquals(posts.size, timeline.asSnapshot().size)
+                assertEquals(posts.size, emissions.last().entries.size)
                 repeat(5) { index ->
                     val card = sampleCard("card-$index", "Result $index")
                     service.emitCards(posts[index], listOf(card))
-                    val post = timeline.asSnapshot()[index].contentPostOrNull()!!
+                    val post =
+                        emissions
+                            .last()
+                            .entries[index]
+                            .item
+                            .contentPostOrNull()!!
                     assertEquals(card.id, post.pluginWidgets.single().id)
                 }
                 assertEquals(posts.map { it.statusKey }, service.submittedKeys)
+                job.cancel()
             } finally {
                 stopKoin()
             }
@@ -511,7 +554,11 @@ class TimelinePluginWidgetPresenterTest {
             // Simulate enabling a plugin / updating flare.storage while Post Detail is open:
             fakeService.submittedKeys.clear()
             fakeService.invalidateProcessing()
-            nonContextState.await { fakeService.submittedKeys.contains(focalKey) }
+            withTimeout(5_000) {
+                while (!fakeService.submittedKeys.contains(focalKey)) {
+                    delay(10)
+                }
+            }
             assertEquals(1, fakeService.submittedKeys.count { it == focalKey })
 
             fakeService.emitCards(focalPost, (1..9).map { sampleCard("focal-$it", "Focal $it") })
@@ -616,6 +663,11 @@ class TimelinePluginWidgetPresenterTest {
             )
             val legacyState = observe(StatusContextPresenter(accountType, legacyKey))
             legacyState.await { state -> state.current.takeSuccess() != null }
+            withTimeout(5_000) {
+                while (!fakeService.submittedKeys.contains(legacyKey)) {
+                    delay(10)
+                }
+            }
             assertEquals(1, fakeService.submittedKeys.count { it == legacyKey })
             fakeService.emitCards(legacyFocal, listOf(sampleCard("legacy-card", "Legacy Card")))
             val enrichedLegacy =
@@ -783,7 +835,7 @@ class TimelinePluginWidgetPresenterTest {
                 val initialHeader: ImmutableList<UiTimelineV2> = persistentListOf(post)
                 val pair =
                     moleculeFlow(RecompositionMode.Immediate) {
-                        rememberPluginWidgetBoundState(initialCurrent, initialHeader, null)
+                        rememberBoundTimelineItems(initialCurrent, initialHeader, null)
                     }.first()
                 assertSame(initialCurrent, pair.first)
                 assertSame(initialHeader, pair.second)

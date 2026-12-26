@@ -1,5 +1,3 @@
-@file:OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
-
 package dev.dimension.flare.ui.presenter.home
 
 import androidx.compose.runtime.Composable
@@ -13,15 +11,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.paging.ItemSnapshotList
 import androidx.paging.LoadState
-import androidx.paging.Pager
 import androidx.paging.PagingData
-import androidx.paging.cachedIn
-import androidx.paging.filter
-import androidx.paging.map
 import dev.dimension.flare.common.InAppNotification
 import dev.dimension.flare.common.PagingItems
 import dev.dimension.flare.common.PagingState
-import dev.dimension.flare.common.PlatformDispatchers
 import dev.dimension.flare.common.collectAsPagingItems
 import dev.dimension.flare.common.emptyFlow
 import dev.dimension.flare.common.isEndOfList
@@ -30,7 +23,6 @@ import dev.dimension.flare.common.onError
 import dev.dimension.flare.common.onSuccess
 import dev.dimension.flare.data.database.app.AppDatabase
 import dev.dimension.flare.data.database.cache.CacheDatabase
-import dev.dimension.flare.data.datasource.microblog.paging.CacheableRemoteLoader
 import dev.dimension.flare.data.datasource.microblog.paging.GapLoader
 import dev.dimension.flare.data.datasource.microblog.paging.HomeTimelineRefreshSessions
 import dev.dimension.flare.data.datasource.microblog.paging.ItemAccessObserver
@@ -38,7 +30,6 @@ import dev.dimension.flare.data.datasource.microblog.paging.PostContextRemoteMed
 import dev.dimension.flare.data.datasource.microblog.paging.RemoteLoader
 import dev.dimension.flare.data.datasource.microblog.paging.SharedHomeCacheResolver
 import dev.dimension.flare.data.datasource.microblog.paging.notSupported
-import dev.dimension.flare.data.datasource.microblog.paging.toTimelinePagingSource
 import dev.dimension.flare.data.datasource.microblog.pagingConfig
 import dev.dimension.flare.data.datastore.AppDataStore
 import dev.dimension.flare.data.model.tab.TimelineFilterConfig
@@ -51,7 +42,6 @@ import dev.dimension.flare.data.repository.LocalFilterRepository
 import dev.dimension.flare.data.repository.MxgaRepository
 import dev.dimension.flare.data.repository.SettingsRepository
 import dev.dimension.flare.data.translation.PreTranslationService
-import dev.dimension.flare.data.translation.TranslationSettingsSupport
 import dev.dimension.flare.di.koinGet
 import dev.dimension.flare.di.koinInject
 import dev.dimension.flare.model.MicroBlogKey
@@ -66,17 +56,14 @@ import dev.dimension.flare.ui.presenter.pipeline.AnchorGuard
 import dev.dimension.flare.ui.presenter.pipeline.AutoAdvanceTracker
 import dev.dimension.flare.ui.presenter.pipeline.GapController
 import dev.dimension.flare.ui.presenter.pipeline.ItemAccessObserverEnricher
-import dev.dimension.flare.ui.presenter.pipeline.PreTranslationEnricher
 import dev.dimension.flare.ui.presenter.pipeline.ProcessedTimelineSnapshot
 import dev.dimension.flare.ui.presenter.pipeline.RawPagingSnapshot
 import dev.dimension.flare.ui.presenter.pipeline.TimelineContentPipeline
-import dev.dimension.flare.ui.presenter.pipeline.TimelineEnricherHub
 import dev.dimension.flare.ui.presenter.pipeline.TimelinePagingController
 import dev.dimension.flare.ui.presenter.pipeline.TimelinePipelineFactory
 import dev.dimension.flare.ui.presenter.pipeline.TimelinePipelineProfile
 import dev.dimension.flare.ui.presenter.pipeline.TimelineRawSource
 import dev.dimension.flare.ui.presenter.pipeline.TimelineRecord
-import dev.dimension.flare.ui.presenter.pipeline.TranslationMaterializeStage
 import dev.dimension.flare.ui.presenter.pipeline.awaitProcessedRefresh
 import dev.dimension.flare.ui.presenter.pipeline.resolveRawAnchorIndex
 import dev.dimension.flare.ui.presenter.pipeline.toPagingState
@@ -88,7 +75,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -99,9 +85,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.koin.core.error.InstanceCreationException
 import org.koin.core.error.NoDefinitionFoundException
 
@@ -193,10 +177,7 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
             flowOf(false)
         }
 
-    private fun createRawSource(
-        isDetailList: Boolean = false,
-        wireState: Boolean = !isDetailList,
-    ): TimelineRawSource =
+    private fun createRawSource(): TimelineRawSource =
         TimelineRawSource(
             database = database,
             appDataStore = appDataStore,
@@ -210,11 +191,11 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
             sourceActive = sourceActive,
             sourceAccounts = sourceAccounts,
             allowLongTextTranslationDisplay = ::allowLongTextTranslationDisplay,
-            isDetailList = isDetailList,
-            onViewportChanged = { if (wireState) viewport.value = it },
-            onContextMediatorChanged = { if (wireState) contextMediator.value = it },
-            onGapLoaderChanged = { if (wireState) homeMediator.value = it },
-            onStartupRefreshChanged = { if (wireState) startupRefresh.value = it },
+            isDetailList = false,
+            onViewportChanged = { viewport.value = it },
+            onContextMediatorChanged = { contextMediator.value = it },
+            onGapLoaderChanged = { homeMediator.value = it },
+            onStartupRefreshChanged = { startupRefresh.value = it },
         )
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -515,85 +496,6 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
         }
     }
 
-    // Temporary compatibility bridge for ProfileMediaPresenter until Task 8 migrates it to collectProcessedSnapshot().
-    @OptIn(ExperimentalCoroutinesApi::class)
-    internal fun createPager(scope: CoroutineScope): Flow<PagingData<UiTimelineV2>> =
-        loader
-            .combine(rememberPositionFlow()) { source, enabled -> source to enabled }
-            .combine(sourceActive) { (source, enabled), active ->
-                (if (active) source else notSupported()) to enabled
-            }.combine(database.timelineResets) { source, _ -> source }
-            .flatMapLatest { (remoteLoader, enabled) ->
-                flow {
-                    coroutineScope {
-                        val sourceScope = this
-                        val translationOptions = TranslationSettingsSupport.displayOptionsFlow(appDataStore)
-                        val translationStage = TranslationMaterializeStage(translationOptions)
-                        val visibility =
-                            combine(
-                                localFilterRepository.getFlow(forTimeline = true),
-                                observeTimelineFilterConfig(settingsRepository, timelineTabItemId),
-                                settingsRepository.appSettings.map { it.mxgaEnabled }.distinctUntilChanged(),
-                                mxgaRepository.snapshot,
-                            ) { filters, config, mxgaEnabled, snapshot ->
-                                TimelineVisibility(filters, config, mxgaEnabled, snapshot, platformRegistry)
-                            }.shareIn(sourceScope, SharingStarted.Lazily, replay = 1)
-                        emitAll(
-                            createRawSource(wireState = false)
-                                .createRawPager(
-                                    remoteLoader = remoteLoader,
-                                    rememberPosition = enabled,
-                                    scope = sourceScope,
-                                    enricherHub = TimelineEnricherHub(emptyList()),
-                                ).flatMapLatest { pagingData ->
-                                    translationOptions.combine(visibility) { options, visible ->
-                                        withContext(PlatformDispatchers.IO) {
-                                            pagingData
-                                                .map { record -> translationStage.materialize(record, options) }
-                                                .filter {
-                                                    (keepContextAnchor(it) || visible.isVisible(it)) &&
-                                                        (enabled || it !is UiTimelineV2.Gap)
-                                                }.map { item ->
-                                                    if (item is UiTimelineV2.Gap) item else transform(item)
-                                                }
-                                        }
-                                    }
-                                },
-                        )
-                    }
-                }
-            }.catch {
-                emitAll(PagingData.emptyFlow(isError = true))
-            }.cachedIn(scope)
-
-    // Temporary compatibility bridge for detailPagingFlow until Task 8 moves it to TimelineDetailPaging.kt.
-    @OptIn(ExperimentalCoroutinesApi::class)
-    internal fun createDetailPager(loader: CacheableRemoteLoader<UiTimelineV2>): Flow<PagingData<UiTimelineV2>> =
-        database.timelineResets.flatMapLatest {
-            flow {
-                coroutineScope {
-                    val translationStage = TranslationMaterializeStage(TranslationSettingsSupport.displayOptionsFlow(appDataStore))
-                    emitAll(
-                        createRawSource(isDetailList = true, wireState = false)
-                            .createRawPager(
-                                remoteLoader = loader,
-                                rememberPosition = false,
-                                scope = this,
-                                enricherHub = TimelineEnricherHub(listOf(PreTranslationEnricher(preTranslationService))),
-                            ).flatMapLatest { pagingData ->
-                                translationStage.inputFlow.map { options ->
-                                    withContext(PlatformDispatchers.IO) {
-                                        pagingData.map { record ->
-                                            translationStage.materialize(record, options)
-                                        }
-                                    }
-                                }
-                            },
-                    )
-                }
-            }
-        }
-
     private class TimelineSession(
         val scope: CoroutineScope,
         val pipeline: TimelineContentPipeline,
@@ -633,26 +535,6 @@ private fun resolveRawAnchorIndex(
             ?.stableItemKey ?: return null
     return rawSnapshot.indexOfFirst { it?.stableKey == key }.takeIf { it >= 0 }
 }
-
-internal fun detailPagingFlow(loaderFactory: () -> RemoteLoader<UiTimelineV2>): Flow<PagingData<UiTimelineV2>> =
-    flow {
-        val initialLoader = loaderFactory()
-        if (initialLoader is CacheableRemoteLoader<UiTimelineV2>) {
-            val presenter = TimelinePresenter(options = TimelinePresenterOptions(allowLongTextTranslationDisplay = { true }))
-            emitAll(presenter.createDetailPager(initialLoader))
-        } else {
-            var firstLoader: RemoteLoader<UiTimelineV2>? = initialLoader
-            emitAll(
-                Pager(config = pagingConfig) {
-                    val loader = firstLoader ?: loaderFactory()
-                    firstLoader = null
-                    loader.toTimelinePagingSource()
-                }.flow,
-            )
-        }
-    }.catch {
-        emitAll(PagingData.emptyFlow(isError = true))
-    }
 
 internal suspend fun shouldRefreshTimelineOnInitialize(
     isHomeTimeline: Boolean,

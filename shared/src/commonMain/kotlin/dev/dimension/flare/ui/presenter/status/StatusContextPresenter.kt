@@ -47,7 +47,9 @@ import dev.dimension.flare.ui.model.toUi
 import dev.dimension.flare.ui.presenter.PresenterBase
 import dev.dimension.flare.ui.presenter.home.TimelinePresenter
 import dev.dimension.flare.ui.presenter.home.TimelineState
-import dev.dimension.flare.ui.presenter.rememberPluginWidgetBoundState
+import dev.dimension.flare.ui.presenter.pipeline.TimelineContentPipeline
+import dev.dimension.flare.ui.presenter.pipeline.TimelinePipelineFactory
+import dev.dimension.flare.ui.presenter.pipeline.rememberBoundTimelineItems
 import dev.dimension.flare.web.shared.WebPresenter
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -132,13 +134,17 @@ public class StatusContextPresenter(
                 }
         }
         val scope = rememberCoroutineScope()
+        val pluginPipeline =
+            remember(timelineProcessorService) {
+                timelineProcessorService?.let { TimelinePipelineFactory.createPluginOverlayOnly(it) }
+            }
         return when (val result = catalog) {
             is UiState.Loading -> {
                 val (boundCurrent, boundHeader) =
-                    rememberPluginWidgetBoundState(
+                    rememberBoundTimelineItems(
                         current = cachedPost?.let { UiState.Success(it) } ?: UiState.Loading(),
                         header = cachedPost?.let { detailHeader(emptyList(), it) } ?: persistentListOf(),
-                        service = timelineProcessorService,
+                        pipeline = pluginPipeline,
                     )
                 DetailState(
                     current = boundCurrent,
@@ -149,21 +155,21 @@ public class StatusContextPresenter(
             is UiState.Error -> {
                 val post = cachedPost ?: currentPost(source).takeSuccess()
                 val (boundCurrent, boundHeader) =
-                    rememberPluginWidgetBoundState(
+                    rememberBoundTimelineItems(
                         current = post?.let { UiState.Success(it) } ?: UiState.Loading(),
                         header = post?.let { detailHeader(emptyList(), it) } ?: persistentListOf(),
-                        service = timelineProcessorService,
+                        pipeline = pluginPipeline,
                     )
                 DetailState(
                     current = boundCurrent,
                     header = boundHeader,
                     listState =
                         PagingState.Error(result.throwable) {
-                            timelineProcessorService?.clearFailureCooldowns()
+                            pluginPipeline?.enricherHub?.onRefreshRequested()
                             attempt++
                         },
                     onRefresh = {
-                        timelineProcessorService?.clearFailureCooldowns()
+                        pluginPipeline?.enricherHub?.onRefreshRequested()
                         attempt++
                     },
                     refreshScope = { scope.launch { it() } },
@@ -197,7 +203,7 @@ public class StatusContextPresenter(
                         }
                     }
                     val refresh: suspend () -> Unit = {
-                        timelineProcessorService?.clearFailureCooldowns()
+                        pluginPipeline?.enricherHub?.onRefreshRequested()
                         revision++
                         timeline?.refresh()
                     }
@@ -216,10 +222,10 @@ public class StatusContextPresenter(
                         }
                     }
                     val (boundCurrent, boundHeader) =
-                        rememberPluginWidgetBoundState(
+                        rememberBoundTimelineItems(
                             current = resolved.current,
                             header = resolved.header,
-                            service = timelineProcessorService,
+                            pipeline = pluginPipeline,
                         )
                     DetailState(
                         current = boundCurrent,
@@ -229,7 +235,7 @@ public class StatusContextPresenter(
                         refreshScope = { scope.launch { it() } },
                     )
                 } else {
-                    key(tabs) { sectioned(source, tabs, cachedPost) }
+                    key(tabs) { sectioned(source, tabs, cachedPost, pluginPipeline) }
                 }
             }
         }
@@ -253,6 +259,7 @@ public class StatusContextPresenter(
         source: MicroblogDataSource,
         catalog: PostDetailTabs,
         cachedPost: UiTimelineV2?,
+        pluginPipeline: TimelineContentPipeline?,
     ): State {
         val tabs = catalog.tabs
         val initial = tabs.firstOrNull()
@@ -324,15 +331,15 @@ public class StatusContextPresenter(
             }
         val header = current.takeSuccess()?.let { detailHeader(currentContext?.parents.orEmpty(), it) } ?: persistentListOf()
         val (boundCurrent, boundHeader) =
-            rememberPluginWidgetBoundState(
+            rememberBoundTimelineItems(
                 current = current,
                 header = header,
-                service = timelineProcessorService,
+                pipeline = pluginPipeline,
             )
         val scope = rememberCoroutineScope()
         val refresh =
             suspend {
-                timelineProcessorService?.clearFailureCooldowns()
+                pluginPipeline?.enricherHub?.onRefreshRequested()
                 if (contextPage != null && contextPage !== activePage) contextPage.timeline.refreshAsync()
                 if (contextPage == null || (contextPost == null && contextError != null)) headerRevision++
                 activePage?.timeline?.refresh()
