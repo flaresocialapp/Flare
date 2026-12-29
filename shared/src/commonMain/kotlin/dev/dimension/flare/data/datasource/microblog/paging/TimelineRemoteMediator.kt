@@ -57,6 +57,8 @@ internal open class TimelineRemoteMediator(
     private val retainedHome: suspend () -> TimelineRemoteMediator? = { null },
     private val forceInitialRefresh: Boolean = false,
     private val beforeCommitInTransaction: () -> Unit = {},
+    private val onGapCommitted: (RetainedRefreshAnchor) -> Unit = {},
+    private val onGapCommitRolledBack: (RetainedRefreshAnchor) -> Unit = {},
 ) : BasePagingRemoteMediator<
         OffsetFromStartPagingKey,
         TimelinePageItem,
@@ -339,76 +341,108 @@ internal open class TimelineRemoteMediator(
             }
         val mapped = TimelinePagingMapper.toDb(result.data, pagingKey, sortIds = result.data.map { homeSortId(it) })
         var insertedKeys = emptyList<String>()
+        var pendingCommitAnchor: RetainedRefreshAnchor? = null
         val committed =
-            database.connect {
-                currentCoroutineContext().ensureActive()
-                val currentKey = dao.getPagingKeyMetadata(pagingKey) ?: return@connect false
-                if (currentKey.generation != key.generation) return@connect false
-                val row = dao.getRow(pagingKey, gapRow._id) ?: return@connect false
-                val current =
-                    database
-                        .statusDao()
-                        .getWithReferencesSync(gap.statusKey, AccountType.Guest)
-                        ?.status
-                        ?.data
-                        ?.content as? UiTimelineV2.Gap ?: return@connect false
-                if (current.revision != gap.revision || current.nextKey != gap.nextKey) return@connect false
-                val (gapNext, tailUpdates) =
-                    if (loader is MixedRemoteMediator) {
-                        checkNotNull(mixedPageLoader).splitContinuation(result.nextKey, gap.lowerBound.keys)
-                    } else {
-                        result.nextKey to null
+            try {
+                database.connect {
+                    currentCoroutineContext().ensureActive()
+                    val currentKey = dao.getPagingKeyMetadata(pagingKey) ?: return@connect false
+                    if (currentKey.generation != key.generation) return@connect false
+                    val row = dao.getRow(pagingKey, gapRow._id) ?: return@connect false
+                    val current =
+                        database
+                            .statusDao()
+                            .getWithReferencesSync(gap.statusKey, AccountType.Guest)
+                            ?.status
+                            ?.data
+                            ?.content as? UiTimelineV2.Gap ?: return@connect false
+                    if (current.revision != gap.revision || current.nextKey != gap.nextKey) return@connect false
+                    val (gapNext, tailUpdates) =
+                        if (loader is MixedRemoteMediator) {
+                            checkNotNull(mixedPageLoader).splitContinuation(result.nextKey, gap.lowerBound.keys)
+                        } else {
+                            result.nextKey to null
+                        }
+                    val combinedTail =
+                        if (migratedTail != null && loader is MixedRemoteMediator) {
+                            checkNotNull(mixedPageLoader).mergeTailContinuation(migratedTail, tailUpdates)
+                        } else {
+                            tailUpdates
+                        }
+                    val updateTail = combinedTail != null
+                    val updatedTail = if (updateTail) mergeTailContinuation(combinedTail) else null
+                    val existing = existingRows(mapped)
+                    val overlap = existing.values.maxByOrNull { it.sortId }?.takeIf { it.sortId > row.sortId }
+                    check(
+                        continuationIdentity(gapNext) != continuationIdentity(gap.nextKey) || mapped.any { it.timeline._id !in existing },
+                    ) {
+                        "Timeline continuation did not advance"
                     }
-                val combinedTail =
-                    if (migratedTail != null && loader is MixedRemoteMediator) {
-                        checkNotNull(mixedPageLoader).mergeTailContinuation(migratedTail, tailUpdates)
-                    } else {
-                        tailUpdates
-                    }
-                val updateTail = combinedTail != null
-                val updatedTail = if (updateTail) mergeTailContinuation(combinedTail) else null
-                val existing = existingRows(mapped)
-                val overlap = existing.values.maxByOrNull { it.sortId }?.takeIf { it.sortId > row.sortId }
-                check(
-                    continuationIdentity(gapNext) != continuationIdentity(gap.nextKey) || mapped.any { it.timeline._id !in existing },
-                ) {
-                    "Timeline continuation did not advance"
-                }
-                if (ordersByTime) saveToDatabase(database, mapped) else savePreservingOrder(mapped, row._id)
-                insertedKeys = mapped.filter { it.timeline._id !in existing }.map { "${pagingKey}_${it.timeline.statusId}" }.distinct()
-                if (gapNext == null) {
-                    dao.delete(listOf(row))
-                    database.statusDao().delete(gap.statusKey, AccountType.Guest)
-                } else {
-                    val next = gap.copy(nextKey = gapNext, revision = gap.revision + 1)
-                    val nextRow = TimelinePagingMapper.toDb(listOf(next), pagingKey).single()
-                    if (!ordersByTime && overlap != null) {
-                        dao.delete(listOf(row))
-                        savePreservingOrder(listOf(nextRow), dao.getRowAfter(pagingKey, overlap._id)?._id)
-                    } else {
-                        saveToDatabase(
-                            database,
-                            listOf(
-                                nextRow.copy(timeline = nextRow.timeline.copy(sortId = checkNotNull(dao.getRow(pagingKey, row._id)).sortId)),
-                            ),
+                    if (ordersByTime) saveToDatabase(database, mapped) else savePreservingOrder(mapped, row._id)
+                    insertedKeys = mapped.filter { it.timeline._id !in existing }.map { "${pagingKey}_${it.timeline.statusId}" }.distinct()
+                    val gapAnchorRef =
+                        if (gapNext == null) {
+                            // Re-read after savePreservingOrder because rank rebalancing can rewrite row.sortId before deletion.
+                            val currentRow = dao.getRow(pagingKey, row._id) ?: row
+                            dao.delete(listOf(row))
+                            database.statusDao().delete(gap.statusKey, AccountType.Guest)
+                            currentRow
+                        } else {
+                            val next = gap.copy(nextKey = gapNext, revision = gap.revision + 1)
+                            val nextRow = TimelinePagingMapper.toDb(listOf(next), pagingKey).single()
+                            if (!ordersByTime && overlap != null) {
+                                dao.delete(listOf(row))
+                                savePreservingOrder(listOf(nextRow), dao.getRowAfter(pagingKey, overlap._id)?._id)
+                                dao.getRow(pagingKey, nextRow.timeline._id) ?: row
+                            } else {
+                                val currentRow = checkNotNull(dao.getRow(pagingKey, row._id))
+                                saveToDatabase(
+                                    database,
+                                    listOf(
+                                        nextRow.copy(timeline = nextRow.timeline.copy(sortId = currentRow.sortId)),
+                                    ),
+                                )
+                                currentRow
+                            }
+                        }
+                    val sourceHeads = Json.decodeFromString<Map<String, List<String>>>(currentKey.sourceHeads)
+                    val updatedHeads = result.sourceHeads + sourceHeads
+                    if (updatedHeads != sourceHeads || updateTail) {
+                        dao.updatePage(
+                            pagingKey = pagingKey,
+                            nextKey = updatedTail,
+                            keepNextKey = !updateTail,
+                            prevKey = currentKey.prevKey,
+                            sourceHeads = Json.encodeToString(updatedHeads),
+                            accountKeys = currentKey.accountKeys,
                         )
                     }
+                    val tailFallbackId =
+                        if (ordersByTime) {
+                            mapped.maxWithOrNull(compareBy({ it.timeline.sortId }, { it.timeline._id }))?.timeline?._id
+                        } else {
+                            mapped.lastOrNull()?.timeline?._id
+                        }
+                    val refreshAnchorId =
+                        dao.getFirstNonGapTimelineIdAfter(pagingKey, gapAnchorRef.sortId, gapAnchorRef._id)
+                            ?: gapAnchorRef._id.takeIf { gapNext != null }
+                            ?: tailFallbackId
+                    val committedRevision = dao.getTimelineRevision(pagingKey)
+                    if (refreshAnchorId != null) {
+                        val anchor = RetainedRefreshAnchor(refreshAnchorId, committedRevision)
+                        pendingCommitAnchor = anchor
+                        if (committedRevision != null) {
+                            onGapCommitted(anchor)
+                        }
+                    }
+                    true
                 }
-                val sourceHeads = Json.decodeFromString<Map<String, List<String>>>(currentKey.sourceHeads)
-                val updatedHeads = result.sourceHeads + sourceHeads
-                if (updatedHeads != sourceHeads || updateTail) {
-                    dao.updatePage(
-                        pagingKey = pagingKey,
-                        nextKey = updatedTail,
-                        keepNextKey = !updateTail,
-                        prevKey = currentKey.prevKey,
-                        sourceHeads = Json.encodeToString(updatedHeads),
-                        accountKeys = currentKey.accountKeys,
-                    )
-                }
-                true
+            } catch (error: Throwable) {
+                pendingCommitAnchor?.takeIf { it.minRevision != null }?.let(onGapCommitRolledBack)
+                throw error
             }
         if (committed) {
+            pendingCommitAnchor?.takeIf { it.minRevision == null }?.let(onGapCommitted)
             enqueuePreTranslation(mapped)
         }
         result.sourceFailures.forEach(notifyError)

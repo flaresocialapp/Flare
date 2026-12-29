@@ -1105,6 +1105,118 @@ final class TimelineControllerIntegrationTests: XCTestCase {
         try gallery.assertPosition(("g:case-18", 150))
     }
 
+    func testTruncatedGapSnapshotAfterLoadingStateDoesNotJumpUpperPostToSuccessorOffset() async throws {
+        let gap = makeGap()
+        let list = await Fixture(posts: true)
+        list.input.items.insert(.post(gap), at: 18)
+        await list.apply()
+        let successorPath = try XCTUnwrap(list.collection.readingIndexPath?("t:case-18"))
+        let successorFrame = try XCTUnwrap(list.collection.layoutAttributesForItem(at: successorPath)?.frame)
+        // Position case-16 partially off-top, case-17 near top, gap mid-screen, case-18 in the lower half.
+        await list.scroll(successorFrame.minY - 480)
+        let upperBefore = try list.position()
+        XCTAssertNotEqual(upperBefore.id, "t:case-18", "A post above the gap must be the top visible reading item")
+        let settledSuccessorPath = try XCTUnwrap(list.collection.readingIndexPath?("t:case-18"))
+        let settledSuccessorFrame = try XCTUnwrap(list.collection.layoutAttributesForItem(at: settledSuccessorPath)?.frame)
+        let successorOffsetBefore = settledSuccessorFrame.minY - list.collection.contentOffset.y - list.collection.restingAdjustedTopInset
+        XCTAssertGreaterThan(successorOffsetBefore, 200, "Gap successor must sit well below the top of the viewport")
+        let preGapPath = try XCTUnwrap(list.collection.readingIndexPath?("t:case-17"))
+        let preGapFrameBefore = try XCTUnwrap(list.collection.layoutAttributesForItem(at: preGapPath)?.frame)
+        let preGapOffsetBefore = preGapFrameBefore.minY - list.collection.contentOffset.y - list.collection.restingAdjustedTopInset
+
+        list.controller.willLoadTimelineGap(gap)
+        // Loading state reconfigures the gap cell while the successor is still present,
+        // populating TimelineCollectionView.geometryReadingPosition with the successor.
+        list.input.items[18] = .post(makeGap(loading: true))
+        await list.apply()
+
+        var expanded = list.input.items
+        expanded.insert(contentsOf: (100..<120).map { .post(makeTimelineTestRow($0)) }, at: 18)
+        expanded[38] = .post(makeGap(revision: 1))
+        // Truncated snapshot omits the updated gap (38) and successor (39).
+        list.input.items = Array(expanded.prefix(38))
+        await list.apply()
+        XCTAssertNil(list.collection.readingIndexPath?("t:case-18"))
+        try list.assertPosition(upperBefore)
+        let preGapPathAfter = try XCTUnwrap(list.collection.readingIndexPath?("t:case-17"))
+        let preGapFrameAfter = try XCTUnwrap(list.collection.layoutAttributesForItem(at: preGapPathAfter)?.frame)
+        let preGapOffsetAfter = preGapFrameAfter.minY - list.collection.contentOffset.y - list.collection.restingAdjustedTopInset
+        XCTAssertEqual(preGapOffsetAfter, preGapOffsetBefore, accuracy: 1,
+                       "Upper post above the gap must not jump down to the missing successor's screen offset")
+
+        // When the successor returns, it still restores to its original gap anchor offset.
+        list.input.items = expanded
+        await list.apply()
+        try list.assertPosition(("t:case-18", successorOffsetBefore))
+    }
+
+    func testGapTapKeepsSuccessorAsLastPagingAccessAcrossLoadingStateInBothLayouts() async throws {
+        let gap = makeGap()
+        let list = await Fixture(posts: true)
+        var listAccesses: [Int] = []
+        list.input.items.insert(.post(gap), at: 18)
+        list.input.access = { listAccesses.append($0) }
+        await list.apply()
+        let successorPath = try XCTUnwrap(list.collection.readingIndexPath?("t:case-18"))
+        let successorFrame = try XCTUnwrap(list.collection.layoutAttributesForItem(at: successorPath)?.frame)
+        await list.scroll(successorFrame.minY - 480)
+        listAccesses.removeAll()
+
+        list.controller.willLoadTimelineGap(gap)
+        XCTAssertEqual(listAccesses.last, 19, "Tapping a gap must immediately access its successor for Paging anchor")
+        listAccesses.removeAll()
+        list.input.items[18] = .post(makeGap(loading: true))
+        await list.apply()
+        XCTAssertEqual(listAccesses.last, 19, "Loading-state settle must keep the gap successor as the last Paging access")
+
+        // Even when the gap sits at the bottom edge of the viewport and the successor is just offscreen below.
+        let gapPath = try XCTUnwrap(list.collection.readingIndexPath?("t:\(gap.stableItemKey)"))
+        let gapFrame = try XCTUnwrap(list.collection.layoutAttributesForItem(at: gapPath)?.frame)
+        await list.scroll(gapFrame.maxY - list.collection.bounds.height + 4)
+        listAccesses.removeAll()
+        list.controller.willLoadTimelineGap(makeGap(revision: 1))
+        XCTAssertEqual(listAccesses.last, 19)
+        listAccesses.removeAll()
+        list.input.items[18] = .post(makeGap(revision: 1, loading: true))
+        await list.apply()
+        XCTAssertEqual(listAccesses.last, 19, "Offscreen gap successor must still remain the last Paging access")
+
+        let gallery = await GalleryFixture()
+        var galleryAccesses: [Int] = []
+        gallery.content.items.insert(.post(gap), at: 18)
+        gallery.content.access = { galleryAccesses.append($0) }
+        gallery.controller.submit(gallery.content)
+        await gallery.settle()
+        let gallerySuccessorPath = try XCTUnwrap(gallery.source.indexPath(for: "g:case-18"))
+        let gallerySuccessorFrame = try XCTUnwrap(gallery.collection.layoutAttributesForItem(at: gallerySuccessorPath)?.frame)
+        gallery.collection.setContentOffset(CGPoint(x: 0, y: gallerySuccessorFrame.minY - 480), animated: false)
+        await gallery.settle()
+        galleryAccesses.removeAll()
+
+        gallery.controller.willLoadTimelineGap(gap)
+        XCTAssertEqual(galleryAccesses.last, 19, "Gallery gap tap must immediately access its successor")
+        galleryAccesses.removeAll()
+        gallery.content.items[18] = .post(makeGap(loading: true))
+        gallery.controller.submit(gallery.content)
+        await gallery.settle()
+        XCTAssertEqual(galleryAccesses.last, 19, "Gallery loading-state settle must keep the gap successor as the last Paging access")
+
+        // When a gap sits at the page boundary with no loaded successor yet, Paging access must stay on the gap rather than a row above it.
+        let tailGap = makeGap(revision: 2)
+        list.input.items = (0..<19).map { .post(makeTimelineTestRow($0)) } + [.post(tailGap)]
+        await list.apply()
+        let tailGapPath = try XCTUnwrap(list.collection.readingIndexPath?("t:\(tailGap.stableItemKey)"))
+        let tailGapFrame = try XCTUnwrap(list.collection.layoutAttributesForItem(at: tailGapPath)?.frame)
+        await list.scroll(tailGapFrame.maxY - list.collection.bounds.height)
+        listAccesses.removeAll()
+        list.controller.willLoadTimelineGap(tailGap)
+        XCTAssertEqual(listAccesses.last, 19, "Page-boundary gap tap must access the gap row rather than a visible item above it")
+        listAccesses.removeAll()
+        list.input.items[19] = .post(makeGap(revision: 2, loading: true))
+        await list.apply()
+        XCTAssertEqual(listAccesses.last, 19, "Page-boundary gap loading-state settle must keep the gap row as the last Paging access")
+    }
+
     func testGapInsertionRecordsTheNewReadingIndexForReopening() async throws {
         let fixture = await Fixture(posts: true)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -2686,9 +2798,9 @@ final class TimelineControllerIntegrationTests: XCTestCase {
 }
 
 @MainActor
-private func makeGap(revision: Int64 = 0, failed: Bool = false) -> UiTimelineV2.Gap {
+private func makeGap(revision: Int64 = 0, loading: Bool = false, failed: Bool = false) -> UiTimelineV2.Gap {
     UiTimelineV2.Gap(statusKey: MicroBlogKey(id: "gap", host: "example.invalid"),
         createdAt: KotlinInstant.companion.fromEpochMilliseconds(epochMilliseconds: revision).toUi(),
         nextKey: "cursor", lowerBound: [:], revision: revision,
-        itemKey: "timeline-gap:test", loading: false, failed: failed, onActivate: nil)
+        itemKey: "timeline-gap:test", loading: loading, failed: failed, onActivate: nil)
 }

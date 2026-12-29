@@ -421,6 +421,23 @@ internal interface PagingTimelineDao {
         limit: Int,
     ): List<DbTimelinePageIdentity>
 
+    @Query(
+        "SELECT DbPagingTimeline._id " +
+            "FROM DbPagingTimeline " +
+            "INNER JOIN DbStatus ON DbStatus.id = DbPagingTimeline.statusId " +
+            "WHERE DbPagingTimeline.pagingKey = :pagingKey " +
+            "AND DbPagingTimeline.isGap = 0 " +
+            "AND DbPagingTimeline.sortId >= :afterSortId " +
+            "AND (DbPagingTimeline.sortId > :afterSortId OR DbPagingTimeline._id > :afterTimelineId) " +
+            "ORDER BY DbPagingTimeline.sortId, DbPagingTimeline._id " +
+            "LIMIT 1",
+    )
+    suspend fun getFirstNonGapTimelineIdAfter(
+        pagingKey: String,
+        afterSortId: Long,
+        afterTimelineId: String,
+    ): String?
+
     @Query("SELECT revision FROM DbTimelineRevision WHERE pagingKey = :pagingKey")
     suspend fun getTimelineRevision(pagingKey: String): Long?
 

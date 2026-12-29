@@ -183,14 +183,22 @@ final class UITimelineCollectionViewController: UIViewController, UICollectionVi
 
     private var gapReadingPosition: TimelineCollectionView.ReadingPosition?
     private var leadingGap: (key: String, revision: Int64, insertedKeys: Set<String>?, offset: CGFloat)?
+    private var gapPagingAnchorID: String?
+
+    private func clearGapState() {
+        gapReadingPosition = nil
+        leadingGap = nil
+        gapPagingAnchorID = nil
+    }
 
     func willLoadTimelineGap(_ message: UiTimelineV2.Gap) {
         guard let gapIndex = content.items.firstIndex(where: { $0?.post?.stableItemKey == message.stableItemKey }) else { return }
         collectionView.interruptRefreshForScrolling()
         pendingEffectiveContentOffsetYAfterSnapshot = nil
-        gapReadingPosition = nil
-        leadingGap = nil
+        clearGapState()
         let successor = ((gapIndex + 1)..<content.items.count).first { content.items[$0]?.post?.isPaginationGap == false }
+        let pagingAnchorIndex = successor ?? gapIndex
+        gapPagingAnchorID = itemIndexMap.first(where: { $0.value == pagingAnchorIndex })?.key
         let visible = collectionView.captureViewportPosition().flatMap { itemIndexMap[$0.itemID] }
         for index in [successor, visible, gapIndex].compactMap({ $0 }) {
             guard let id = itemIndexMap.first(where: { $0.value == index })?.key,
@@ -206,13 +214,19 @@ final class UITimelineCollectionViewController: UIViewController, UICollectionVi
                     reading?.positionChanged(index: Int32(index), offset: offset, itemKey: content.items[index]?.post?.stableItemKey)
                 }
             }
+            content.access(pagingAnchorIndex)
             return
         }
+        content.access(pagingAnchorIndex)
     }
 
     func didLoadTimelineGap(_ message: UiTimelineV2.Gap, insertedKeys: [String]) {
         guard leadingGap?.key == message.stableItemKey, leadingGap?.revision == message.revision else { return }
-        guard !insertedKeys.isEmpty else { leadingGap = nil; return }
+        guard !insertedKeys.isEmpty else {
+            leadingGap = nil
+            gapPagingAnchorID = nil
+            return
+        }
         leadingGap?.insertedKeys = Set(insertedKeys)
         applyCurrentSnapshot()
     }
@@ -231,8 +245,7 @@ final class UITimelineCollectionViewController: UIViewController, UICollectionVi
               let id = itemIndexMap.first(where: { $0.value == index })?.key
         else { return }
         restoredBookmark = target
-        gapReadingPosition = nil
-        leadingGap = nil
+        clearGapState()
         // The stored position takes precedence over a launch refresh's spinner
         // animation; that animation would otherwise discard the pending bookmark.
         collectionView.interruptRefreshForScrolling()
@@ -1468,7 +1481,7 @@ final class UITimelineCollectionViewController: UIViewController, UICollectionVi
             content.isRefreshing == input.content.isRefreshing &&
             previousPlan?.accessoryIDs == accessoryItems.map { "\(Self.accessoryPrefix)\($0.id)" } &&
             content.items == input.content.items
-        if switchedContent || kindChanged { gapReadingPosition = nil; leadingGap = nil }
+        if switchedContent || kindChanged { clearGapState() }
 
         if switchedContent {
             itemHeightCache.discardPendingMeasurements()
@@ -1510,9 +1523,11 @@ final class UITimelineCollectionViewController: UIViewController, UICollectionVi
             // reveal them instead of anchoring the comments or posts below them.
             collectionView.restoreReadingPosition(.top)
         }
+        let planItemIDs = structureChanged ? Set(plan.headerIDs + plan.accessoryIDs + plan.itemIDs) : nil
         if structureChanged, previousPlan != nil, pendingReloadPosition == nil,
            pendingEffectiveContentOffsetYAfterSnapshot == nil, restoresScrollAnchorOnSnapshotChanges {
-            collectionView.prepareForSnapshotChange()
+            let keepingIDs = !kindChanged && !switchedContent && !plan.isInitialLoading ? planItemIDs : nil
+            collectionView.prepareForSnapshotChange(keepingItemIDs: keepingIDs)
         }
         // Repeated first-load inputs are not reloads of an existing reading position.
         if plan.isInitialLoading, previousPlan?.isInitialLoading == false, pendingReloadPosition == nil,
@@ -1522,18 +1537,15 @@ final class UITimelineCollectionViewController: UIViewController, UICollectionVi
         let keepsReadingPosition = previousPlan != nil && !kindChanged && !switchedContent &&
             pendingReloadPosition == nil && pendingEffectiveContentOffsetYAfterSnapshot == nil &&
             restoresScrollAnchorOnSnapshotChanges
-        let survivingIDs: Set<String>? = keepsReadingPosition
-            ? (structureChanged ? Set(plan.headerIDs + plan.accessoryIDs + plan.itemIDs) : nil) : []
+        let survivingIDs: Set<String>? = keepsReadingPosition ? planItemIDs : []
         if input.content.state == .empty {
-            gapReadingPosition = nil
-            leadingGap = nil
+            clearGapState()
         } else if input.content.state == .loaded,
            case .item(let id, _, let order, _) = gapReadingPosition, !plan.itemIDs.contains(id),
            let index = order.firstIndex(of: id),
            order[..<index].contains(where: plan.itemIDs.contains),
            order.dropFirst(index + 1).contains(where: plan.itemIDs.contains) {
-            gapReadingPosition = nil
-            leadingGap = nil
+            clearGapState()
         }
         if let leadingGap, let insertedKeys = leadingGap.insertedKeys,
            let id = plan.itemIDs.first(where: { id in
@@ -1542,6 +1554,7 @@ final class UITimelineCollectionViewController: UIViewController, UICollectionVi
            }) {
             gapReadingPosition = .item(id: id, distanceFromTop: leadingGap.offset,
                 itemOrder: plan.itemIDs.filter { plan.indexMap[$0].flatMap { input.content.items[$0]?.post }?.isPaginationGap == false }, keepVisible: false)
+            gapPagingAnchorID = id
             self.leadingGap = nil
         }
         if let gapReadingPosition, let id = gapReadingPosition.itemID, plan.itemIDs.contains(id) {
@@ -2205,10 +2218,13 @@ final class UITimelineCollectionViewController: UIViewController, UICollectionVi
 
     private func accessCurrentVisiblePagingItems() {
         guard isViewLoaded, !isApplyingSnapshot, content.state == .loaded else { return }
-        for path in collectionView.orderedVisibleIndexPathsForPaging(itemID: { dataSource.itemIdentifier(for: $0) }) {
-            guard let id = dataSource.itemIdentifier(for: path), let index = itemIndexMap[id] else { continue }
-            content.access(index)
-        }
+        let preferredID = gapPagingAnchorID.flatMap { itemIndexMap[$0] != nil ? $0 : nil }
+        collectionView.accessVisiblePagingItems(
+            itemID: { dataSource.itemIdentifier(for: $0) },
+            preferredID: preferredID,
+            indexForID: { itemIndexMap[$0] },
+            access: { content.access($0) }
+        )
     }
 
     private func accessVisiblePagingItems() {
@@ -2257,8 +2273,7 @@ final class UITimelineCollectionViewController: UIViewController, UICollectionVi
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         didScrollForReading = true
-        gapReadingPosition = nil
-        leadingGap = nil
+        clearGapState()
         if pendingInput == nil, isSnapshotReadyForReadingPosition {
             accessCurrentVisiblePagingItems()
         }
@@ -2325,8 +2340,7 @@ final class UITimelineCollectionViewController: UIViewController, UICollectionVi
 
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
         if let reading {
-            gapReadingPosition = nil
-            leadingGap = nil
+            clearGapState()
             reading.showLatest()
             return false
         }

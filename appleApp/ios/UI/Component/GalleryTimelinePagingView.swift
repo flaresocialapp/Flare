@@ -120,13 +120,21 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
     // successor until the reader moves, even while the gap is outside the window.
     private var gapScrollAnchor: ScrollAnchor?
     private var leadingGap: (key: String, revision: Int64, insertedKeys: Set<String>?, offset: CGFloat)?
+    private var gapPagingAnchorID: String?
+
+    private func clearGapState() {
+        gapScrollAnchor = nil
+        leadingGap = nil
+        gapPagingAnchorID = nil
+    }
 
     func willLoadTimelineGap(_ message: UiTimelineV2.Gap) {
         guard let success = currentSuccess,
               let gapIndex = (0..<success.items.count).first(where: { success.post(at: Int32($0))?.stableItemKey == message.stableItemKey }) else { return }
-        gapScrollAnchor = nil
-        leadingGap = nil
+        clearGapState()
         let successor = ((gapIndex + 1)..<success.items.count).first { success.post(at: Int32($0))?.isPaginationGap == false }
+        let pagingAnchorIndex = successor ?? gapIndex
+        gapPagingAnchorID = itemIndexMap.first(where: { $0.value == pagingAnchorIndex })?.key
         let visible = captureScrollAnchor().flatMap { itemIndexMap[$0.itemID] }
         for index in [successor, visible, gapIndex].compactMap({ $0 }) {
             guard let id = itemIndexMap.first(where: { $0.value == index })?.key,
@@ -142,13 +150,19 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
                     reading?.positionChanged(index: Int32(index), offset: offset, itemKey: success.post(at: Int32(index))?.stableItemKey)
                 }
             }
+            success.access(pagingAnchorIndex)
             return
         }
+        success.access(pagingAnchorIndex)
     }
 
     func didLoadTimelineGap(_ message: UiTimelineV2.Gap, insertedKeys: [String]) {
         guard leadingGap?.key == message.stableItemKey, leadingGap?.revision == message.revision else { return }
-        guard !insertedKeys.isEmpty else { leadingGap = nil; return }
+        guard !insertedKeys.isEmpty else {
+            leadingGap = nil
+            gapPagingAnchorID = nil
+            return
+        }
         leadingGap?.insertedKeys = Set(insertedKeys)
         if let content = pendingContent ?? currentData { submit(content) }
     }
@@ -164,8 +178,7 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
               isViewLoaded, !isApplyingSnapshot, !isRestoringScrollAnchor, pendingScrollAnchor == nil, allowsScrollAnchorRestoration,
               let index = currentSuccess?.bookmarkIndex(for: target),
               let id = itemIndexMap.first(where: { $0.value == index })?.key else { return }
-        gapScrollAnchor = nil
-        leadingGap = nil
+        clearGapState()
         collectionView.interruptRefreshForScrolling()
         if restoreScrollAnchorIfNeeded(ScrollAnchor(itemID: id, distanceFromViewportTop: target.offset)) {
             restoredBookmark = target
@@ -683,15 +696,13 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
             ))
         }
         if data.state == .empty {
-            gapScrollAnchor = nil
-            leadingGap = nil
+            clearGapState()
         } else if data.state == .loaded,
            let anchor = gapScrollAnchor, !newLoadedItemIDs.contains(anchor.itemID),
            let index = anchor.itemOrder.firstIndex(of: anchor.itemID),
            anchor.itemOrder[..<index].contains(where: newLoadedItemIDs.contains),
            anchor.itemOrder.dropFirst(index + 1).contains(where: newLoadedItemIDs.contains) {
-            gapScrollAnchor = nil
-            leadingGap = nil
+            clearGapState()
         }
         if let leadingGap, let insertedKeys = leadingGap.insertedKeys,
            let id = itemIDs.first(where: { id in
@@ -700,6 +711,7 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
            }) {
             gapScrollAnchor = ScrollAnchor(itemID: id, distanceFromViewportTop: leadingGap.offset, keepVisible: false,
                 itemOrder: itemIDs.filter { newIndexMap[$0].flatMap { data.post(at: Int32($0)) }?.isPaginationGap == false })
+            gapPagingAnchorID = id
             self.leadingGap = nil
         }
         let activeGapAnchor = gapScrollAnchor.flatMap { newLoadedItemIDs.contains($0.itemID) ? $0 : nil }
@@ -987,11 +999,16 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
 
     private func accessCurrentVisiblePagingItems() {
         guard isViewLoaded, !isApplyingSnapshot, let success = currentSuccess else { return }
-        for path in collectionView.orderedVisibleIndexPathsForPaging(itemID: { dataSource.itemIdentifier(for: $0) }) {
-            guard let id = dataSource.itemIdentifier(for: path),
-                  let index = itemIndexMap[id], index < success.items.count else { continue }
-            success.access(index)
-        }
+        let preferredID = gapPagingAnchorID.flatMap { itemIndexMap[$0] != nil ? $0 : nil }
+        collectionView.accessVisiblePagingItems(
+            itemID: { dataSource.itemIdentifier(for: $0) },
+            preferredID: preferredID,
+            indexForID: { id in
+                guard let index = itemIndexMap[id], index < success.items.count else { return nil }
+                return index
+            },
+            access: { success.access($0) }
+        )
     }
 
     private func scheduleVisiblePagingAccess() {
@@ -1024,8 +1041,7 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         didScrollForReading = true
         collectionView.beginExternalScrollInteraction()
-        gapScrollAnchor = nil
-        leadingGap = nil
+        clearGapState()
         if pendingContent == nil, !isApplyingSnapshot {
             accessCurrentVisiblePagingItems()
         }
@@ -1066,8 +1082,7 @@ final class UIGalleryTimelineController: UIViewController, UICollectionViewDeleg
 
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
         guard let reading else { return true }
-        gapScrollAnchor = nil
-        leadingGap = nil
+        clearGapState()
         pendingScrollAnchor = nil
         reading.showLatest()
         return false
