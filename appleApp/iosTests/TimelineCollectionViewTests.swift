@@ -600,6 +600,55 @@ final class TimelineCollectionViewTests: XCTestCase {
         try fixture.assertPosition(position)
     }
 
+    func testPrepareForSnapshotChangeDiscardsNonSurvivingGeometryReadingPosition() throws {
+        let fixture = Fixture(width: 390, columns: 1)
+        fixture.scroll(to: 2_000)
+        let topBefore = try fixture.readingPosition()
+        let topIndex = try XCTUnwrap(Int(topBefore.id))
+        let lowerID = String(topIndex + 3)
+        let lowerPath = try XCTUnwrap(fixture.dataSource.indexPath(for: lowerID))
+        let lowerFrame = try XCTUnwrap(fixture.collectionView.layoutAttributesForItem(at: lowerPath)?.frame)
+        let lowerOffset = lowerFrame.minY - fixture.collectionView.contentOffset.y - fixture.collectionView.adjustedContentInset.top
+        XCTAssertGreaterThan(lowerOffset, 200)
+
+        // Simulates a gap loading reconfigure that leaves the lower-screen successor in geometryReadingPosition.
+        fixture.collectionView.restoreReadingPosition(
+            .item(id: lowerID, distanceFromTop: lowerOffset, itemOrder: (0..<120).map(String.init), keepVisible: false)
+        )
+        fixture.settle()
+        try fixture.assertPosition(topBefore)
+
+        // Truncate the snapshot after inserting new items where lowerID used to be (omitting lowerID and everything after it).
+        let surviving = (0..<(topIndex + 3)).map(String.init) + (200..<220).map(String.init)
+        fixture.collectionView.prepareForSnapshotChange(keepingItemIDs: Set(surviving))
+        var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
+        snapshot.appendSections([0])
+        snapshot.appendItems(surviving)
+        fixture.dataSource.apply(snapshot, animatingDifferences: false)
+        fixture.settle()
+
+        try fixture.assertPosition(topBefore)
+    }
+
+    func testPrepareForSnapshotChangePreservesPendingVisibleBookmarkItemOrderFallback() throws {
+        let fixture = Fixture(width: 390, columns: 1)
+        fixture.scroll(to: 0)
+        // Pending keepVisible: true bookmark (e.g. saved reading position restore before layout runs).
+        fixture.collectionView.restoreReadingPosition(
+            .item(id: "40", distanceFromTop: -24, itemOrder: (0..<120).map(String.init), keepVisible: true)
+        )
+        let surviving = (0..<120).filter { $0 != 40 }.map(String.init)
+        fixture.collectionView.prepareForSnapshotChange(keepingItemIDs: Set(surviving))
+        var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
+        snapshot.appendSections([0])
+        snapshot.appendItems(surviving)
+        fixture.dataSource.apply(snapshot, animatingDifferences: false)
+        fixture.settle()
+
+        // Neighbor fallback via itemOrder must land on item 41 at -24 instead of reverting to item 0.
+        try fixture.assertPosition(Position(id: "41", distance: -24))
+    }
+
     func testReplacingEveryItemDuringRefreshReturnsBelowTheTopInset() async throws {
         let fixture = Fixture(width: 390, columns: 1)
         let window = fixture.showInWindow()

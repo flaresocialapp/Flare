@@ -1,3 +1,5 @@
+@file:OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+
 package dev.dimension.flare.data.datasource.microblog.paging
 
 import androidx.room3.withReadTransaction
@@ -15,13 +17,40 @@ import dev.dimension.flare.ui.model.TimelineReadingPosition
 import dev.dimension.flare.ui.model.UiProfile
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.concurrent.atomics.AtomicReference
 
 internal const val MAX_INITIAL_RESTORE_LOAD_SIZE = 500
 
+internal data class RetainedRefreshAnchor(
+    val timelineId: String,
+    val minRevision: Long? = null,
+)
+
 internal class TimelineDbPageCache {
     private val mutex = Mutex()
+    private val pendingRefreshAnchors = AtomicReference<Set<RetainedRefreshAnchor>>(emptySet())
+    private val appliedRefreshAnchors = AtomicReference<Set<RetainedRefreshAnchor>>(emptySet())
     private var snapshot = Snapshot()
     private val canonicalProfiles = HashMap<MicroBlogKey, UiProfile>()
+
+    fun retainRefreshAnchor(anchor: RetainedRefreshAnchor) {
+        while (true) {
+            val current = pendingRefreshAnchors.load()
+            if (anchor in current) return
+            if (pendingRefreshAnchors.compareAndSet(current, current + anchor)) return
+        }
+    }
+
+    fun revokeRefreshAnchor(anchor: RetainedRefreshAnchor) {
+        removeAnchors(pendingRefreshAnchors, setOf(anchor))
+        removeAnchors(appliedRefreshAnchors, setOf(anchor))
+    }
+
+    fun markRefreshPresented() {
+        val applied = appliedRefreshAnchors.exchange(emptySet())
+        if (applied.isEmpty()) return
+        removeAnchors(pendingRefreshAnchors, applied)
+    }
 
     suspend fun hasCurrentWindowChanged(
         dao: PagingTimelineDao,
@@ -56,27 +85,44 @@ internal class TimelineDbPageCache {
         refreshKey: OffsetFromStartPagingKey.Refresh? = null,
     ): List<TimelinePageItem> =
         mutex.withLock {
-            database.withReadTransaction {
-                val dao = database.pagingTimelineDao()
-                val timelineRevision = if (offset == 0) dao.getTimelineRevision(pagingKey) else null
-                // Relocate only refreshes, in the same snapshot as the page read; cold starts keep their normal limit.
-                val refreshLimit =
-                    if (refreshKey?.anchorId != null) {
-                        maxOf(
-                            limit,
-                            dao.getTimelineSizeThrough(pagingKey, refreshKey.anchorId) + limit - refreshKey.anchorPosition - 1,
-                        )
-                    } else {
-                        limit
-                    }
-                loadPage(
-                    dao = dao,
-                    pagingKey = pagingKey,
-                    offset = offset,
-                    limit = refreshLimit,
-                    timelineRevision = timelineRevision,
-                ).items
-            }
+            var appliedInRead = emptyList<RetainedRefreshAnchor>()
+            val items =
+                database.withReadTransaction {
+                    val dao = database.pagingTimelineDao()
+                    val timelineRevision = if (offset == 0) dao.getTimelineRevision(pagingKey) else null
+                    // Relocate only refreshes, in the same snapshot as the page read; cold starts keep their normal limit.
+                    val baseLimit =
+                        if (refreshKey?.anchorId != null) {
+                            maxOf(
+                                limit,
+                                dao.getTimelineSizeThrough(pagingKey, refreshKey.anchorId) + limit - refreshKey.anchorPosition - 1,
+                            )
+                        } else {
+                            limit
+                        }
+                    val trailingCount =
+                        if (refreshKey?.anchorId != null) {
+                            maxOf(1, limit - refreshKey.anchorPosition - 1)
+                        } else {
+                            maxOf(1, limit)
+                        }
+                    val refreshLimit =
+                        if (offset == 0) {
+                            appliedInRead = eligibleRefreshAnchors(timelineRevision)
+                            resolveRetainedRefreshLimit(dao, pagingKey, baseLimit, trailingCount, appliedInRead)
+                        } else {
+                            baseLimit
+                        }
+                    loadPage(
+                        dao = dao,
+                        pagingKey = pagingKey,
+                        offset = offset,
+                        limit = refreshLimit,
+                        timelineRevision = timelineRevision,
+                    ).items
+                }
+            recordAppliedRefreshAnchors(appliedInRead)
+            items
         }
 
     suspend fun loadInitialWithRestoreHint(
@@ -86,25 +132,80 @@ internal class TimelineDbPageCache {
         restoreTarget: TimelineReadingPosition?,
     ): InitialPageLoad<TimelinePageItem> =
         mutex.withLock {
-            database.withReadTransaction {
-                val dao = database.pagingTimelineDao()
-                val timelineRevision = dao.getTimelineRevision(pagingKey)
-                val effectiveLimit =
-                    resolveInitialLimit(
+            var appliedInRead = emptyList<RetainedRefreshAnchor>()
+            val page =
+                database.withReadTransaction {
+                    val dao = database.pagingTimelineDao()
+                    val timelineRevision = dao.getTimelineRevision(pagingKey)
+                    val baseLimit =
+                        resolveInitialLimit(
+                            dao = dao,
+                            pagingKey = pagingKey,
+                            defaultLimit = defaultLimit,
+                            restoreTarget = restoreTarget,
+                        )
+                    appliedInRead = eligibleRefreshAnchors(timelineRevision)
+                    val effectiveLimit =
+                        resolveRetainedRefreshLimit(dao, pagingKey, baseLimit, maxOf(1, defaultLimit), appliedInRead)
+                    loadPage(
                         dao = dao,
                         pagingKey = pagingKey,
-                        defaultLimit = defaultLimit,
-                        restoreTarget = restoreTarget,
+                        offset = 0,
+                        limit = effectiveLimit,
+                        timelineRevision = timelineRevision,
                     )
-                loadPage(
-                    dao = dao,
-                    pagingKey = pagingKey,
-                    offset = 0,
-                    limit = effectiveLimit,
-                    timelineRevision = timelineRevision,
-                )
+                }
+            recordAppliedRefreshAnchors(appliedInRead)
+            page
+        }
+
+    private fun eligibleRefreshAnchors(timelineRevision: Long?): List<RetainedRefreshAnchor> {
+        val current = pendingRefreshAnchors.load()
+        if (current.isEmpty()) return emptyList()
+        return current.filter { anchor ->
+            anchor.minRevision == null || (timelineRevision != null && timelineRevision >= anchor.minRevision)
+        }
+    }
+
+    private suspend fun resolveRetainedRefreshLimit(
+        dao: PagingTimelineDao,
+        pagingKey: String,
+        baseLimit: Int,
+        trailingCount: Int,
+        anchors: List<RetainedRefreshAnchor>,
+    ): Int {
+        if (anchors.isEmpty()) return baseLimit
+        var resolved = baseLimit
+        for (anchor in anchors) {
+            val sizeThrough = dao.getTimelineSizeThrough(pagingKey, anchor.timelineId)
+            if (sizeThrough > 0) {
+                resolved = maxOf(resolved, sizeThrough + trailingCount)
             }
         }
+        return resolved
+    }
+
+    private fun recordAppliedRefreshAnchors(anchors: List<RetainedRefreshAnchor>) {
+        if (anchors.isEmpty()) return
+        val added = anchors.toSet()
+        while (true) {
+            val current = appliedRefreshAnchors.load()
+            val updated = current + added
+            if (updated == current || appliedRefreshAnchors.compareAndSet(current, updated)) return
+        }
+    }
+
+    private fun removeAnchors(
+        target: AtomicReference<Set<RetainedRefreshAnchor>>,
+        anchors: Set<RetainedRefreshAnchor>,
+    ) {
+        if (anchors.isEmpty()) return
+        while (true) {
+            val current = target.load()
+            val remaining = current - anchors
+            if (remaining == current || target.compareAndSet(current, remaining)) return
+        }
+    }
 
     private suspend fun loadPage(
         dao: PagingTimelineDao,

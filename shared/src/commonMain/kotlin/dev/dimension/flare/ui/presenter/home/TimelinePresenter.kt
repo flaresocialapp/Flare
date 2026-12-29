@@ -22,6 +22,7 @@ import androidx.paging.filter
 import androidx.paging.map
 import dev.dimension.flare.common.InAppNotification
 import dev.dimension.flare.common.Message
+import dev.dimension.flare.common.PagingItems
 import dev.dimension.flare.common.PagingState
 import dev.dimension.flare.common.PlatformDispatchers
 import dev.dimension.flare.common.collectAsPagingItems
@@ -141,6 +142,8 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
     private val appScope: CoroutineScope by koinInject()
     private val viewport = MutableStateFlow<TimelineViewport?>(null)
     private val homeMediator = MutableStateFlow<TimelineRemoteMediator?>(null)
+    private val activePagingItems = AtomicReference<PagingItems<UiTimelineV2>?>(null)
+    private val activePageCache = AtomicReference<TimelineDbPageCache?>(null)
     private val pendingAccessObserver = AtomicReference<ItemAccessObserver?>(null)
     private val activeAccessObserver = AtomicReference<ItemAccessObserver?>(null)
     private val gapActivity = MutableStateFlow<Map<String, LoadState>>(emptyMap())
@@ -348,9 +351,12 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
                                     settingsRepository.appSettings.first().refreshHomeTimelineOnLaunch
                                 }
                         },
+                        onGapCommitted = pageCache::retainRefreshAnchor,
+                        onGapCommitRolledBack = pageCache::revokeRefreshAnchor,
                     )
                 }
             homeMediator.value = mediator
+            activePageCache.store(pageCache)
             val reading =
                 if (rememberPosition) {
                     TimelineViewport(
@@ -421,6 +427,7 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
                     ).flow,
                 )
             } finally {
+                activePageCache.compareAndSet(pageCache, null)
                 source.load()?.invalidate()
             }
         }
@@ -478,6 +485,11 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
             viewport.value?.cancelRestoration()
             gapActivity.update { it + (gap.stableItemKey to LoadState.Loading) }
             try {
+                activePagingItems.load()?.ensureRefreshAnchor(preferAnchor = true) { snapshot ->
+                    val gapIndex = snapshot.indexOfFirst { it?.stableItemKey == gap.stableItemKey }
+                    if (gapIndex < 0) return@ensureRefreshAnchor null
+                    ((gapIndex + 1) until snapshot.size).firstOrNull { snapshot[it]?.isPaginationGap == false } ?: gapIndex
+                }
                 val result = withContext(PlatformDispatchers.IO) { mediator.loadGap(gap) }
                 onInserted(result.insertedKeys)
                 gapActivity.update {
@@ -515,7 +527,12 @@ public open class TimelinePresenter : PresenterBase<TimelineState> {
         remember(items) {
             items.onRefreshPresented = {
                 activeAccessObserver.store(pendingAccessObserver.load())
+                activePageCache.load()?.markRefreshPresented()
             }
+        }
+        DisposableEffect(items) {
+            activePagingItems.store(items)
+            onDispose { activePagingItems.compareAndSet(items, null) }
         }
         val contextLoadStates by remember {
             contextMediator.flatMapLatest { it?.loadStates ?: flowOf(null) }

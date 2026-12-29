@@ -452,11 +452,23 @@ final class TimelineCollectionView: UICollectionView {
         readingPositionWasAtTop = geometryReadingPositionWasAtTop
     }
 
-    func prepareForSnapshotChange() {
+    func prepareForSnapshotChange(keepingItemIDs: Set<String>? = nil) {
         guard preservesReadingPosition,
               !isRestoringReadingPosition,
               allowsReadingPositionRestoration else { return }
 
+        if let keepingItemIDs {
+            if case .item(let id, _, _, let keepVisible) = geometryReadingPosition,
+               !keepVisible, !keepingItemIDs.contains(id) {
+                geometryReadingPosition = nil
+                geometryReadingPositionWasAtTop = false
+            }
+            if case .item(let id, _, _, let keepVisible) = readingPosition,
+               !keepVisible, !keepingItemIDs.contains(id) {
+                readingPosition = nil
+                readingPositionWasAtTop = false
+            }
+        }
         // Reuse the item bookmark if a snapshot arrives during reflow. Once a top
         // restore completes, later prepends capture the loaded reading item.
         if readingPosition?.itemID == nil {
@@ -485,8 +497,11 @@ final class TimelineCollectionView: UICollectionView {
         return (item.id, item.frame.minY - top)
     }
 
-    func orderedVisibleIndexPathsForPaging(itemID: (IndexPath) -> String?) -> [IndexPath] {
-        let preferredID = captureViewportPosition()?.itemID
+    func orderedVisibleIndexPathsForPaging(
+        itemID: (IndexPath) -> String?,
+        preferredID: String? = nil
+    ) -> [IndexPath] {
+        let preferredID = preferredID ?? captureViewportPosition()?.itemID
         var paths: [IndexPath] = []
         var anchorPath: IndexPath?
         for path in indexPathsForVisibleItems.sorted() {
@@ -498,6 +513,24 @@ final class TimelineCollectionView: UICollectionView {
         }
         if let anchorPath { paths.append(anchorPath) }
         return paths
+    }
+
+    func accessVisiblePagingItems(
+        itemID: (IndexPath) -> String?,
+        preferredID: String? = nil,
+        indexForID: (String) -> Int?,
+        access: (Int) -> Void
+    ) {
+        var accessedPreferred = false
+        for path in orderedVisibleIndexPathsForPaging(itemID: itemID, preferredID: preferredID) {
+            guard let id = itemID(path), let index = indexForID(id) else { continue }
+            if id == preferredID { accessedPreferred = true }
+            access(index)
+        }
+        // Keep an explicit anchor last even when it sits just outside the visible viewport.
+        if let preferredID, !accessedPreferred, let index = indexForID(preferredID) {
+            access(index)
+        }
     }
 
     func captureReadingPosition(preferringVisibleTop: Bool = false) -> ReadingPosition? {
