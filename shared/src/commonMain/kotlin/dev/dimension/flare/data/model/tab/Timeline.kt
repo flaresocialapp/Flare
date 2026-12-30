@@ -1,6 +1,7 @@
 package dev.dimension.flare.data.model.tab
 
 import androidx.compose.runtime.Immutable
+import dev.dimension.flare.common.JSON
 import dev.dimension.flare.data.datasource.microblog.MicroblogDataSource
 import dev.dimension.flare.data.datasource.microblog.paging.CacheableRemoteLoader
 import dev.dimension.flare.data.datasource.microblog.paging.RemoteLoader
@@ -561,7 +562,6 @@ public data class TimelineSpec<T : TimelineSpec.Data>(
             filterConfig = filterConfig,
         )
 
-    @OptIn(ExperimentalSerializationApi::class)
     internal fun source(
         data: T,
         title: UiText = this.title,
@@ -572,13 +572,20 @@ public data class TimelineSpec<T : TimelineSpec.Data>(
             specId = id,
             title = title,
             icon = icon,
-            data = ProtoBuf.encodeToHexString(serializer, data),
+            data = JSON.encodeToString(serializer, data),
             ownerAccountKey = (data as? AccountData)?.accountKey,
             ownerPlatformId = (data as? GuestPluginData)?.platformId,
         )
 
     @OptIn(ExperimentalSerializationApi::class)
-    internal fun decode(encodedData: String): T = ProtoBuf.decodeFromHexString(serializer, encodedData)
+    internal fun decode(encodedData: String): T =
+        if (encodedData.trimStart().startsWith("{")) {
+            JSON.decodeFromString(serializer, encodedData)
+        } else {
+            ProtoBuf.decodeFromHexString(serializer, encodedData)
+        }
+
+    internal fun reencodeAsJson(encodedData: String): String = JSON.encodeToString(serializer, decode(encodedData))
 
     public interface Data
 
@@ -791,6 +798,33 @@ internal class TimelineResolver(
                     }
                 }
             }
+
+    internal fun upgradeLegacySourceData(slot: TimelineSlot): TimelineSlot =
+        when (val content = slot.content) {
+            is TimelineSlotContent.Source -> {
+                val source = content.source
+                if (source.data.trimStart().startsWith("{")) {
+                    slot
+                } else {
+                    val spec = specs[source.specId] ?: return slot
+                    val upgradedData = runCatching { spec.reencodeAsJson(source.data) }.getOrNull() ?: return slot
+                    if (upgradedData == source.data) {
+                        slot
+                    } else {
+                        slot.copy(content = content.copy(source = source.copy(data = upgradedData)))
+                    }
+                }
+            }
+
+            is TimelineSlotContent.Group -> {
+                val upgradedChildren = content.children.map(::upgradeLegacySourceData)
+                if (upgradedChildren == content.children) {
+                    slot
+                } else {
+                    slot.copy(content = content.copy(children = upgradedChildren))
+                }
+            }
+        }
 
     internal fun accountKeys(item: UiTimelineTabItem): Set<MicroBlogKey> =
         when (item) {

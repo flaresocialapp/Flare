@@ -63,7 +63,8 @@ class ExportAppDatabasePresenterTest : RobolectricTest() {
         this.db = db
         root = createTestRootPath()
         val storage = OkioFileStorage(createTestFileSystem(), root)
-        val proxy = ProxyRepository(storage)
+        val appData = AppDataStore(storage)
+        val proxy = ProxyRepository(appData)
         cache =
             Room
                 .memoryDatabaseBuilder<CacheDatabase>()
@@ -76,7 +77,7 @@ class ExportAppDatabasePresenterTest : RobolectricTest() {
             AccountRepository(
                 db,
                 scope,
-                AppDataStore(storage),
+                appData,
                 cache,
                 proxy,
                 testPlatformRegistry(),

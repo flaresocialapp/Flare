@@ -3,6 +3,7 @@ package dev.dimension.flare.data.network
 import com.sun.net.httpserver.HttpServer
 import dev.dimension.flare.createTestFileSystem
 import dev.dimension.flare.createTestRootPath
+import dev.dimension.flare.data.datastore.AppDataStore
 import dev.dimension.flare.data.io.OkioFileStorage
 import dev.dimension.flare.data.model.ProxyMode
 import dev.dimension.flare.data.model.ProxyPolicy
@@ -46,7 +47,7 @@ class MediaDeeplinkProxyRoutingTest {
     fun externalMediaCannotSendRequestsOutsideTheGlobalProxy(): Unit =
         runBlocking {
             val root = createTestRootPath()
-            val repository = ProxyRepository(OkioFileStorage(createTestFileSystem(), root))
+            val repository = ProxyRepository(AppDataStore(OkioFileStorage(createTestFileSystem(), root)))
             val calls = AtomicInteger()
             val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
             server.createContext("/image") { exchange ->

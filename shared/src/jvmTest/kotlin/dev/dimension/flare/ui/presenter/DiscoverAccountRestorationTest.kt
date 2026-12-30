@@ -749,7 +749,7 @@ class DiscoverAccountRestorationTest {
                 scope,
                 appData,
                 cache,
-                ProxyRepository(storage),
+                ProxyRepository(appData),
                 registry,
                 dev.dimension.flare.data.repository.DraftRepository(
                     app,

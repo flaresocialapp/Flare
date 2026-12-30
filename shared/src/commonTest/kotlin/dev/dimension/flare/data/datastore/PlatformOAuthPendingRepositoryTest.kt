@@ -167,6 +167,6 @@ class PlatformOAuthPendingRepositoryTest {
             )
             assertEquals("mastodon.social", repository.latest("Mastodon")?.host)
             assertEquals(true, fileStorage.exists(legacyFile))
-            assertEquals(true, fileStorage.exists(fileStorage.dataStoreFile("platform_oauth_pending_v2.pb")))
+            assertEquals(true, fileStorage.exists(fileStorage.dataStoreFile("state.toml")))
         }
 }

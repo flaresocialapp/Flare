@@ -3,6 +3,7 @@ package dev.dimension.flare.data.network
 import com.sun.net.httpserver.HttpServer
 import dev.dimension.flare.createTestFileSystem
 import dev.dimension.flare.createTestRootPath
+import dev.dimension.flare.data.datastore.AppDataStore
 import dev.dimension.flare.data.io.OkioFileStorage
 import dev.dimension.flare.data.model.ProxyMode
 import dev.dimension.flare.data.model.ProxyPolicy
@@ -129,7 +130,7 @@ class ProxyMediaCancellationTest {
 
     private suspend fun fixture(block: suspend (ProxyRepository, String, CountDownLatch, AtomicInteger) -> Unit) {
         val root = createTestRootPath()
-        val repository = ProxyRepository(OkioFileStorage(createTestFileSystem(), root))
+        val repository = ProxyRepository(AppDataStore(OkioFileStorage(createTestFileSystem(), root)))
         val remainingBody = CountDownLatch(1)
         val requests = AtomicInteger()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)

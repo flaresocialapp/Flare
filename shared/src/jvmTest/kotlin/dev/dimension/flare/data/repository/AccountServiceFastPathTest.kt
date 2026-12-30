@@ -342,7 +342,7 @@ class AccountServiceFastPathTest {
                 scope,
                 appData,
                 cache,
-                ProxyRepository(storage),
+                ProxyRepository(appData),
                 registry,
                 drafts,
             )

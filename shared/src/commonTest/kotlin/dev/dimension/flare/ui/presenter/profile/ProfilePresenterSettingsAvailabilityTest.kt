@@ -135,7 +135,7 @@ class ProfilePresenterSettingsAvailabilityTest : RobolectricTest() {
                 coroutineScope = scope,
                 appDataStore = appDataStore,
                 cacheDatabase = cacheDb,
-                proxyRepository = ProxyRepository(storage),
+                proxyRepository = ProxyRepository(appDataStore),
                 platformRegistry =
                     PlatformRegistry(
                         PlatformRuntimeData(

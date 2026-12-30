@@ -957,7 +957,7 @@ class TimelinePluginWidgetPresenterTest {
                 scope,
                 appData,
                 cacheDb,
-                ProxyRepository(storage),
+                ProxyRepository(appData),
                 registry,
                 drafts,
             )

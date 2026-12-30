@@ -97,6 +97,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.filterIsInstance
@@ -1053,7 +1054,7 @@ class AccountRepositoryTest : RobolectricTest() {
     fun startupCompletesInterruptedDeletionAndAllowsRelogin() =
         runTest {
             insertAccount()
-            val proxy = ProxyRepository(fileStorage)
+            val proxy = ProxyRepository(appDataStore)
             proxy.selectAccount(accountKey, ProxyPolicy(ProxyMode.DIRECT))
             appDataStore.composeConfigData.updateData { it.copy(lastAccounts = listOf(accountKey)) }
             proxy.removeAccount(accountKey)
@@ -1078,7 +1079,7 @@ class AccountRepositoryTest : RobolectricTest() {
     fun reloginWaitsForPendingDeletionRecovery() =
         runTest {
             insertAccount()
-            val proxy = ProxyRepository(fileStorage)
+            val proxy = ProxyRepository(appDataStore)
             proxy.removeAccount(accountKey)
             val repository = createRepository(this, proxy)
             repository.addAccount(UiAccount(accountKey, "Mastodon"), "new credentials")
@@ -1640,7 +1641,15 @@ class AccountRepositoryTest : RobolectricTest() {
             entered.await()
             try {
                 val deletion = launch { repository.delete(accountKey) }
-                repository.allAccounts.first { accounts -> accounts.none { it.accountKey == accountKey } }
+                // composeConfigData and notificationPreferences share state.toml, so holding
+                // notificationPreferences open pauses deletion while it holds accountMutationMutex.
+                withContext(Dispatchers.Default) {
+                    withTimeout(5_000) {
+                        while (!repository.accountMutationMutex.isLocked) {
+                            delay(1)
+                        }
+                    }
+                }
                 val readded = launch { repository.addAccount(UiAccount(accountKey, "Mastodon"), "new credential") }
                 runCurrent()
                 // Re-login may wait for removal to finish instead of overlapping its cleanup.
@@ -2013,7 +2022,7 @@ class AccountRepositoryTest : RobolectricTest() {
 
     private fun createRepository(
         scope: CoroutineScope,
-        proxy: ProxyRepository = ProxyRepository(fileStorage),
+        proxy: ProxyRepository = ProxyRepository(appDataStore),
         registry: PlatformRegistry = testPlatformRegistry(),
     ): AccountRepository =
         AccountRepository(

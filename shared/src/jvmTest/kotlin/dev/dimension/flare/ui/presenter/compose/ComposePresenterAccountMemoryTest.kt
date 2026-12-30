@@ -436,7 +436,7 @@ class ComposePresenterAccountMemoryTest {
                 scope,
                 appData,
                 cache,
-                ProxyRepository(storage),
+                ProxyRepository(appData),
                 registry,
                 drafts,
             )

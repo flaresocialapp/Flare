@@ -165,7 +165,7 @@ class ProfileSharePresenterTest : RobolectricTest() {
                 coroutineScope = scope,
                 appDataStore = appDataStore,
                 cacheDatabase = db,
-                proxyRepository = ProxyRepository(fileStorage),
+                proxyRepository = ProxyRepository(appDataStore),
                 platformRegistry =
                     PlatformRegistry(
                         PlatformRuntimeData(

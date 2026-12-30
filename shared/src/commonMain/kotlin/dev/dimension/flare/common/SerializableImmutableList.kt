@@ -10,7 +10,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.descriptors.SerialDescriptor
-import kotlinx.serialization.descriptors.serialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlin.native.HiddenFromObjC
@@ -25,11 +24,13 @@ public class ImmutableListSerializer<T>(
     private val dataSerializer: KSerializer<T>,
 ) : KSerializer<ImmutableList<T>> {
     @OptIn(SealedSerializationApi::class)
-    private class PersistentListDescriptor : SerialDescriptor by serialDescriptor<List<String>>() {
+    private class PersistentListDescriptor(
+        elementDescriptor: SerialDescriptor,
+    ) : SerialDescriptor by elementDescriptor {
         override val serialName: String = "kotlinx.serialization.immutable.ImmutableList"
     }
 
-    override val descriptor: SerialDescriptor = PersistentListDescriptor()
+    override val descriptor: SerialDescriptor = PersistentListDescriptor(ListSerializer(dataSerializer).descriptor)
 
     override fun serialize(
         encoder: Encoder,
@@ -48,11 +49,14 @@ internal class ImmutableMapSerializer<K, V>(
     private val valueSerializer: KSerializer<V>,
 ) : KSerializer<ImmutableMap<K, V>> {
     @OptIn(SealedSerializationApi::class)
-    private class PersistentMapDescriptor : SerialDescriptor by serialDescriptor<Map<String, String>>() {
+    private class PersistentMapDescriptor(
+        elementDescriptor: SerialDescriptor,
+    ) : SerialDescriptor by elementDescriptor {
         override val serialName: String = "kotlinx.serialization.immutable.ImmutableMap"
     }
 
-    override val descriptor: SerialDescriptor = PersistentMapDescriptor()
+    override val descriptor: SerialDescriptor =
+        PersistentMapDescriptor(MapSerializer(keySerializer, valueSerializer).descriptor)
 
     override fun serialize(
         encoder: Encoder,
