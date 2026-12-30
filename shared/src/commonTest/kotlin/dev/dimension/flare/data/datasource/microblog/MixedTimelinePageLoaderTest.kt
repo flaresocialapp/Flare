@@ -1,10 +1,16 @@
 package dev.dimension.flare.data.datasource.microblog
 
+import androidx.room3.Room
 import dev.dimension.flare.RobolectricTest
+import dev.dimension.flare.data.database.cache.CacheDatabase
+import dev.dimension.flare.data.database.createDatabaseDriver
 import dev.dimension.flare.data.datasource.microblog.paging.CacheableRemoteLoader
+import dev.dimension.flare.data.datasource.microblog.paging.MixedFetchOptions
+import dev.dimension.flare.data.datasource.microblog.paging.MixedSyncSource
 import dev.dimension.flare.data.datasource.microblog.paging.PagingRequest
 import dev.dimension.flare.data.datasource.microblog.paging.PagingResult
 import dev.dimension.flare.data.model.tab.TimelineMergePolicy
+import dev.dimension.flare.memoryDatabaseBuilder
 import dev.dimension.flare.model.AccountType
 import dev.dimension.flare.model.MicroBlogKey
 import dev.dimension.flare.ui.model.ClickEvent
@@ -13,6 +19,7 @@ import dev.dimension.flare.ui.model.UiTranslatableText
 import dev.dimension.flare.ui.render.toUi
 import dev.dimension.flare.ui.render.toUiPlainText
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,9 +27,32 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 class MixedTimelinePageLoaderTest : RobolectricTest() {
+    @Test
+    fun mixedRemoteMediatorExposesMixedSyncSourceSeam() =
+        runTest {
+            val database =
+                Room
+                    .memoryDatabaseBuilder<CacheDatabase>()
+                    .setDriver(createDatabaseDriver())
+                    .setQueryCoroutineContext(Dispatchers.Unconfined)
+                    .build()
+            try {
+                val source = Source("a", listOf(page(1)))
+                val loader = MixedRemoteMediator(database, listOf(source), TimelineMergePolicy.Time)
+                val syncSource: MixedSyncSource = loader
+                assertTrue(syncSource.ordersByTime)
+                val result = syncSource.fetchSyncPage(10, PagingRequest.Refresh, MixedFetchOptions())
+                assertEquals(listOf("1"), result.data.map { it.statusKey.id })
+                assertNotNull(syncSource.sortId(result.data.first()))
+            } finally {
+                database.close()
+            }
+        }
+
     @Test
     fun replayingAnOlderNestedContinuationDoesNotMutateItsPendingItems() =
         runTest {

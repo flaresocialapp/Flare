@@ -19,11 +19,6 @@ public interface CacheableRemoteLoader<T : Any> : RemoteLoader<T> {
 }
 
 @HiddenFromObjC
-public interface ReportableRemoteLoader {
-    public var reportError: ((Throwable) -> Unit)?
-}
-
-@HiddenFromObjC
 public interface ItemAccessObserver {
     public fun onItemAccessed(item: UiTimelineV2)
 }

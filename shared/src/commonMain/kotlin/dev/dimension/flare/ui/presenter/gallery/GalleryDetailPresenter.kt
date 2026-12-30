@@ -9,17 +9,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.paging.PagingData
-import androidx.paging.cachedIn
 import dev.dimension.flare.common.Locale
 import dev.dimension.flare.common.PagingState
-import dev.dimension.flare.common.collectAsPagingItems
-import dev.dimension.flare.common.emptyFlow
-import dev.dimension.flare.common.toPagingState
 import dev.dimension.flare.data.database.cache.model.TranslationDisplayMode
 import dev.dimension.flare.data.datasource.microblog.capabilities
 import dev.dimension.flare.data.datasource.microblog.datasource.GalleryDetail
@@ -41,7 +35,7 @@ import dev.dimension.flare.ui.model.flattenUiState
 import dev.dimension.flare.ui.model.map
 import dev.dimension.flare.ui.model.toUi
 import dev.dimension.flare.ui.presenter.PresenterBase
-import dev.dimension.flare.ui.presenter.home.detailPagingFlow
+import dev.dimension.flare.ui.presenter.pipeline.rememberDetailPagingStateFromFactories
 import dev.dimension.flare.ui.presenter.status.LogStatusHistoryPresenter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -49,7 +43,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -94,28 +87,24 @@ public class GalleryDetailPresenter(
         }
     }
 
-    private val commentsFlow by lazy {
-        serviceFlow.flatMapLatest { service ->
-            runCatching {
+    private val commentsLoaderFactoryFlow by lazy {
+        serviceFlow.map { service ->
+            {
                 val galleryDataSource =
                     service.capabilities.gallery
                         ?: error("Current service does not support gallery data source")
-                detailPagingFlow { galleryDataSource.galleryComments(statusKey) }
-            }.getOrElse {
-                PagingData.emptyFlow(isError = true)
+                galleryDataSource.galleryComments(statusKey)
             }
         }
     }
 
-    private val recommendationsFlow by lazy {
-        serviceFlow.flatMapLatest { service ->
-            runCatching {
+    private val recommendationsLoaderFactoryFlow by lazy {
+        serviceFlow.map { service ->
+            {
                 val galleryDataSource =
                     service.capabilities.gallery
                         ?: error("Current service does not support gallery data source")
-                detailPagingFlow { galleryDataSource.galleryRecommendations(statusKey) }
-            }.getOrElse {
-                PagingData.emptyFlow(isError = true)
+                galleryDataSource.galleryRecommendations(statusKey)
             }
         }
     }
@@ -132,7 +121,6 @@ public class GalleryDetailPresenter(
 
     @Composable
     override fun body(): State {
-        val scope = rememberCoroutineScope()
         val detail by detailCacheFlow.flattenUiState()
         val showOriginal by bilingualFlow.collectAsState(false)
         val loadedDetail = (detail as? UiState.Success)?.data
@@ -192,16 +180,8 @@ public class GalleryDetailPresenter(
                     null
                 }
             }
-        val comments =
-            remember(commentsFlow, scope) {
-                commentsFlow.cachedIn(scope)
-            }.collectAsPagingItems()
-                .toPagingState()
-        val recommendations =
-            remember(recommendationsFlow, scope) {
-                recommendationsFlow.cachedIn(scope)
-            }.collectAsPagingItems()
-                .toPagingState()
+        val comments = rememberDetailPagingStateFromFactories(loaderFactoryFlow = commentsLoaderFactoryFlow)
+        val recommendations = rememberDetailPagingStateFromFactories(loaderFactoryFlow = recommendationsLoaderFactoryFlow)
 
         remember { LogStatusHistoryPresenter(accountType = accountType, statusKey = statusKey) }.body()
 

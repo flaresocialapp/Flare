@@ -3,8 +3,12 @@
 package dev.dimension.flare.data.datasource.microblog
 
 import dev.dimension.flare.data.datasource.microblog.paging.CacheableRemoteLoader
+import dev.dimension.flare.data.datasource.microblog.paging.MixedFetchOptions
 import dev.dimension.flare.data.datasource.microblog.paging.PagingRequest
 import dev.dimension.flare.data.datasource.microblog.paging.PagingResult
+import dev.dimension.flare.data.datasource.microblog.paging.SyncFetchResult
+import dev.dimension.flare.data.datasource.microblog.paging.toPagingResult
+import dev.dimension.flare.data.datasource.microblog.paging.toSyncFetchResult
 import dev.dimension.flare.data.model.tab.TimelineMergePolicy
 import dev.dimension.flare.ui.model.UiTimelineV2
 import kotlinx.coroutines.CancellationException
@@ -130,7 +134,7 @@ internal class MixedTimelinePageLoader(
                     source is MixedTimelinePageLoader && (update.next != null || refreshedRecommendations.isNotEmpty()) -> {
                         val next = source.mergeTailContinuation(page.next, update.next, refreshedRecommendations, preserveRecommendations)
                         // Compare nested buffers with this page before selecting the next item by time.
-                        val buffered = next?.takeIf { ordersByTime }?.let(source::drainPending)
+                        val buffered = next?.takeIf { ordersByTime }?.let(source::drainPendingSync)
                         page.copy(
                             started = true,
                             next = if (buffered != null) buffered.nextKey else next,
@@ -243,14 +247,16 @@ internal class MixedTimelinePageLoader(
             }
         }
 
-    fun drainPending(nextKey: String): PagingResult<UiTimelineV2> {
+    fun drainPending(nextKey: String): PagingResult<UiTimelineV2> = drainPendingSync(nextKey).toPagingResult()
+
+    fun drainPendingSync(nextKey: String): SyncFetchResult {
         val pages =
             decodeContinuation(nextKey).mapIndexed { index, page ->
                 val nested = sources[index] as? MixedTimelinePageLoader
                 if (nested == null || page.next == null) {
                     page
                 } else {
-                    val drained = nested.drainPending(page.next)
+                    val drained = nested.drainPendingSync(page.next)
                     page.copy(
                         next = drained.nextKey,
                         pending = page.pending + drained.data,
@@ -259,7 +265,7 @@ internal class MixedTimelinePageLoader(
                     )
                 }
             }
-        return PagingResult(
+        return SyncFetchResult(
             data = mergePending(pages.map { it.pending }),
             nextKey = encodeContinuation(pages.map { it.copy(pending = emptyList()) }),
             sourceHeads = pages.flatMap { it.sourceHeads.entries }.associate { it.toPair() },
@@ -281,8 +287,33 @@ internal class MixedTimelinePageLoader(
         timeOrdered: Boolean = ordersByTime,
         canPublish: suspend (UiTimelineV2) -> Boolean = { true },
     ): PagingResult<UiTimelineV2> =
+        loadSyncPage(
+            pageSize = pageSize,
+            request = request,
+            options =
+                MixedFetchOptions(
+                    cachedItemKeys = cachedItemKeys,
+                    refreshWithoutGap = refreshWithoutGap,
+                    publishAll = publishAll,
+                    boundary = boundary,
+                    canPublish = canPublish,
+                ),
+            timeOrdered = timeOrdered,
+        ).toPagingResult()
+
+    suspend fun loadSyncPage(
+        pageSize: Int,
+        request: PagingRequest,
+        options: MixedFetchOptions = MixedFetchOptions(),
+        timeOrdered: Boolean = ordersByTime,
+    ): SyncFetchResult =
         coroutineScope {
-            if (request is PagingRequest.Prepend) return@coroutineScope PagingResult()
+            if (request is PagingRequest.Prepend) return@coroutineScope SyncFetchResult()
+            val cachedItemKeys = options.cachedItemKeys
+            val refreshWithoutGap = options.refreshWithoutGap
+            val publishAll = options.publishAll
+            val boundary = options.boundary
+            val canPublish = options.canPublish
             val pages =
                 when (request) {
                     PagingRequest.Refresh -> List(sources.size) { SourcePage() }
@@ -294,7 +325,7 @@ internal class MixedTimelinePageLoader(
                     val page = pages[index]
                     val nested = sources[index] as? MixedTimelinePageLoader
                     if (nested != null && page.next != null) {
-                        val drained = nested.drainPending(page.next)
+                        val drained = nested.drainPendingSync(page.next)
                         pages[index] =
                             page.copy(
                                 next = drained.nextKey,
@@ -333,18 +364,14 @@ internal class MixedTimelinePageLoader(
                                     }
                                 val response =
                                     if (source is MixedTimelinePageLoader) {
-                                        source.loadPage(
-                                            pageSize,
-                                            subRequest,
-                                            cachedItemKeys,
-                                            refreshWithoutGap,
-                                            publishAll,
-                                            boundary,
-                                            timeOrdered,
-                                            canPublish,
+                                        source.loadSyncPage(
+                                            pageSize = pageSize,
+                                            request = subRequest,
+                                            options = options,
+                                            timeOrdered = timeOrdered,
                                         )
                                     } else {
-                                        source.load(pageSize, subRequest)
+                                        source.load(pageSize, subRequest).toSyncFetchResult()
                                     }
                                 val boundaryIndex =
                                     if (source.canJoinTimeline) {
@@ -505,7 +532,7 @@ internal class MixedTimelinePageLoader(
                 throw failures.first()
             }
             val published = selected.mapTo(hashSetOf()) { it.stableItemKey }
-            PagingResult(
+            SyncFetchResult(
                 data = selected,
                 nextKey = encodeContinuation(pages),
                 continuationFailure = continuationFailure,

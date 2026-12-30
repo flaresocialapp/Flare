@@ -100,6 +100,10 @@ class TimelineIndexRestorationTest {
     fun launchRefreshRetainsSavedFirstPagePostAcrossLargePrepend() = largePrependRefresh(savedIndex = 5, launchRefresh = true)
 
     @Test
+    fun launchRefreshRetainsSavedPostWhenLeadingPostsAreFiltered() =
+        largePrependRefresh(savedIndex = 5, launchRefresh = true, filterLeadingTwo = true)
+
+    @Test
     fun manualRefreshWithoutPriorAccessRetainsCurrentReadingPostAcrossLargePrepend() =
         largePrependRefresh(savedIndex = 5, launchRefresh = false)
 
@@ -237,6 +241,7 @@ class TimelineIndexRestorationTest {
     private fun largePrependRefresh(
         savedIndex: Int,
         launchRefresh: Boolean,
+        filterLeadingTwo: Boolean = false,
     ) = runBlocking {
         val main = Executors.newSingleThreadExecutor { Thread(it, "timeline-ui") }.asCoroutineDispatcher()
         Dispatchers.setMain(main)
@@ -299,6 +304,12 @@ class TimelineIndexRestorationTest {
             }
             val oldPosts = (79 downTo 0).map(::post)
             val savedPost = oldPosts[savedIndex]
+            val presentedSavedIndex = if (filterLeadingTwo) savedIndex - 2 else savedIndex
+            if (filterLeadingTwo) {
+                val filterRepo = LocalFilterRepository(app, scope)
+                filterRepo.add("Post 79", true, false, false, null, false).join()
+                filterRepo.add("Post 78", true, false, false, null, false).join()
+            }
             appData.homeTimelinePreferences.updateData {
                 it.copy(
                     positions =
@@ -306,7 +317,7 @@ class TimelineIndexRestorationTest {
                             "home" to
                                 HomeTimelinePosition(
                                     "large-prepend",
-                                    TimelineReadingPosition(savedIndex, -17.5),
+                                    TimelineReadingPosition(presentedSavedIndex, -17.5),
                                     1,
                                 ),
                         ),
@@ -352,10 +363,16 @@ class TimelineIndexRestorationTest {
             val savedKey =
                 requireNotNull(
                     (ready.listState as dev.dimension.flare.common.PagingState.Success)
-                        .peek(savedIndex)
+                        .peek(presentedSavedIndex)
                         ?.takeIf { it.statusKey == savedPost.statusKey }
                         ?.stableItemKey,
                 )
+            if (filterLeadingTwo) {
+                val readyList = ready.listState as dev.dimension.flare.common.PagingState.Success
+                val readyStatusKeys = (0 until readyList.itemCount).mapNotNull { readyList.peek(it)?.statusKey }
+                assertTrue(oldPosts[0].statusKey !in readyStatusKeys, "Expected leading post 0 to be filtered out")
+                assertTrue(oldPosts[1].statusKey !in readyStatusKeys, "Expected leading post 1 to be filtered out")
+            }
             // Simulate iOS: read items with peek() only, without calling listState[index].
             withContext(Dispatchers.Main) { ready.reading?.restorationFinished() }
             withTimeout(5_000) { models.filterNotNull().first { it.reading?.restorePosition == null } }
@@ -380,7 +397,21 @@ class TimelineIndexRestorationTest {
                 savedKey in keys,
                 "Large prepend refresh must retain saved post $savedKey, keys=$keys",
             )
-            assertTrue(list.itemCount >= 40 + 1 + savedIndex, "Expected extended window including gap and anchor")
+            if (filterLeadingTwo) {
+                val statusKeys = (0 until list.itemCount).mapNotNull { list.peek(it)?.statusKey }
+                assertTrue(oldPosts[0].statusKey !in statusKeys, "Expected leading post 0 to remain filtered out")
+                assertTrue(oldPosts[1].statusKey !in statusKeys, "Expected leading post 1 to remain filtered out")
+                assertEquals(
+                    66,
+                    list.itemCount,
+                    "Expected raw-index-5 anchor refresh window (40 new + 1 gap + 25 old visible), got ${list.itemCount}",
+                )
+                assertTrue(
+                    post(53).statusKey in statusKeys,
+                    "Expected trailing post 53 from raw-index-5 anchor window (not presented-index-3 or index-0), got ${statusKeys.last()}",
+                )
+            }
+            assertTrue(list.itemCount >= 40 + 1 + presentedSavedIndex, "Expected extended window including gap and anchor")
         } finally {
             scope.coroutineContext.job.cancelAndJoin()
             stopKoin()

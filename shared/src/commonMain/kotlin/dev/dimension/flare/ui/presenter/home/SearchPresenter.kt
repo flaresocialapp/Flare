@@ -581,11 +581,8 @@ internal fun <T : Any> rememberSearchPaging(load: () -> RemoteLoader<T>): Paging
 }
 
 @Composable
-internal fun rememberSearchTimeline(load: () -> RemoteLoader<UiTimelineV2>): PagingState<UiTimelineV2> {
-    val scope = rememberCoroutineScope()
-    val pages = remember { TimelinePresenter(loader = flow { emit(load()) }).createPager(scope) }
-    return pages.collectAsPagingItems().toPagingState()
-}
+internal fun rememberSearchTimeline(load: () -> RemoteLoader<UiTimelineV2>): PagingState<UiTimelineV2> =
+    remember { TimelinePresenter(loader = flow { emit(load()) }) }.body().listState
 
 internal data class GuestPluginSearchSource(
     val accountType: AccountType.GuestPlugin,

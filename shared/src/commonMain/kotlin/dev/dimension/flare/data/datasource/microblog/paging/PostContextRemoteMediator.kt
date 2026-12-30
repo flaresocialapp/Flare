@@ -5,11 +5,13 @@ import androidx.paging.LoadState
 import androidx.paging.LoadStates
 import androidx.paging.LoadType
 import androidx.paging.PagingState
+import dev.dimension.flare.common.BaseRemoteMediator
 import dev.dimension.flare.data.database.cache.CacheDatabase
 import dev.dimension.flare.data.database.cache.connect
 import dev.dimension.flare.data.database.cache.mapper.saveToDatabase
 import dev.dimension.flare.data.database.cache.model.DbPagingKey
 import dev.dimension.flare.data.database.cache.model.DbPagingTimeline
+import dev.dimension.flare.data.database.cache.model.DbPagingTimelineWithStatus
 import dev.dimension.flare.data.database.cache.model.DbStatus
 import dev.dimension.flare.data.database.cache.model.DbTimelineItemPresentationType
 import dev.dimension.flare.data.repository.DebugRepository
@@ -38,9 +40,15 @@ import kotlinx.coroutines.sync.withLock
 internal class PostContextRemoteMediator(
     private val loader: PostContextLoader,
     private val database: CacheDatabase,
-    notifyError: (Throwable) -> Unit = {},
+    private val notifyError: (Throwable) -> Unit = {},
     preTranslationService: PreTranslationService = NoopPreTranslationService,
-) : TimelineRemoteMediator(loader, database, true, notifyError, preTranslationService) {
+    private val ingestPipeline: TimelineIngestPipeline = TimelineIngestPipeline.Default,
+    onBatchPersisted: ((List<DbPagingTimelineWithStatus>) -> Unit)? = null,
+) : BaseRemoteMediator<OffsetFromStartPagingKey, TimelinePageItem>() {
+    val pagingKey: String
+        get() = loader.pagingKey
+    private val batchPersisted: (List<DbPagingTimelineWithStatus>) -> Unit =
+        onBatchPersisted ?: preTranslationService.toBatchPersistedCallback(allowLongText = true)
     private val mutableLoadStates = MutableStateFlow(LoadStates(LoadState.Loading, LoadState.Loading, LoadState.Loading))
     val loadStates = mutableLoadStates.asStateFlow()
     private val writes = Mutex()
@@ -76,6 +84,10 @@ internal class PostContextRemoteMediator(
         }.distinctUntilChanged().collect { ready ->
             if (ready) retryPaging()
         }
+    }
+
+    override fun onError(e: Throwable) {
+        notifyError(e)
     }
 
     override suspend fun initialize(): InitializeAction = InitializeAction.LAUNCH_INITIAL_REFRESH
@@ -193,7 +205,7 @@ internal class PostContextRemoteMediator(
                 ++sequence
             }
         return try {
-            val result = timeline(pageSize, pending.request)
+            val result = loader.loadThroughPipeline(pagingKey, pageSize, pending.request, ingestPipeline, notifyError)
             currentCoroutineContext().ensureActive()
             val update = loader.contextUpdate(pending.request, result, pending.initial)
             writes.withLock {
@@ -336,7 +348,7 @@ internal class PostContextRemoteMediator(
         savedRows.forEach { postVersions[it.timeline.statusId] = revision }
         if (update.before != null) sideVersions[true] = revision
         if (update.after != null) sideVersions[false] = revision
-        enqueuePreTranslation(savedRows)
+        batchPersisted(savedRows)
         return update
     }
 
