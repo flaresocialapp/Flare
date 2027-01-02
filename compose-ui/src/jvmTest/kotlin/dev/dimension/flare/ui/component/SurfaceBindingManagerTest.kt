@@ -18,8 +18,11 @@ import dev.dimension.flare.model.MicroBlogKey
 import dev.dimension.flare.ui.model.UiMedia
 import io.github.kdroidfilter.composemediaplayer.VideoPlayerError
 import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -34,6 +37,7 @@ import java.util.Collections
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -636,16 +640,28 @@ class SurfaceBindingManagerTest {
             val fake = ControlledPlayer()
             val manager = SurfaceBindingManager(this) { fake.player }
             val timeline = TimelinePlaybackCoordinator(this, VideoPlaybackArbiter(), MediaPlaybackMemory())
+            val playbackThread = Thread.currentThread()
+            val playbackDispatcher = StandardTestDispatcher(testScheduler)
+            val latest = manager.register(MediaPlaybackSource("c", "c"), timeline) {}
+            fake.onClearError = {
+                // Model the Linux backend's synchronous dispatch to Main, with a new
+                // selection arriving while the reset is pending.
+                assertNotSame(playbackThread, Thread.currentThread(), "clearError would deadlock the playback thread")
+                runBlocking(playbackDispatcher) { latest.setActive(true) }
+            }
             manager.register(MediaPlaybackSource("a", "a"), timeline) {}.setActive(true)
+            assertEquals(listOf("a"), fake.opened, "A fresh player needs no error reset")
+            val nextOpen = CompletableDeferred<Unit>()
+            fake.onOpen = { nextOpen.complete(Unit) }
             manager.register(MediaPlaybackSource("b", "b"), timeline) {}.setActive(true)
             fake.failLoading()
             Snapshot.sendApplyNotifications()
-            runCurrent()
-            assertEquals(listOf("a", "b"), fake.opened)
+            nextOpen.await()
+            assertEquals(listOf("a", "c"), fake.opened)
             fake.finishLoading()
             Snapshot.sendApplyNotifications()
             runCurrent()
-            assertEquals(listOf("b"), fake.played)
+            assertEquals(listOf("c"), fake.played)
             timeline.close()
             manager.close()
         }
@@ -787,6 +803,8 @@ class SurfaceBindingManagerTest {
         var disposals = 0
         var deferStop = false
         var deferSeek = false
+        var onClearError: () -> Unit = {}
+        var onOpen: () -> Unit = {}
         private var userDragging = false
         val opened = mutableListOf<String>()
         val played = mutableListOf<String>()
@@ -846,12 +864,14 @@ class SurfaceBindingManagerTest {
 
                     "openUri" -> {
                         check(opening == null) { "Native opens must not overlap" }
+                        check(error == null) { "The previous error must be cleared before opening a new source" }
                         opening = args[0] as String
                         opened += checkNotNull(opening)
                         loading = true
                         // Linux does not reset hasMedia when another URI is opened.
                         time = 0.0
                         playing = false
+                        onOpen()
                         null
                     }
 
@@ -892,6 +912,7 @@ class SurfaceBindingManagerTest {
                     }
 
                     "clearError" -> {
+                        onClearError()
                         error = null
                         null
                     }
