@@ -18,9 +18,9 @@
       },
       "repository": "https://github.com/anamaxlec/flare-zhihu-plugin",
       "icon": "https://raw.githubusercontent.com/anamaxlec/flare-zhihu-plugin/557b6195db413fecc65468195c6646c668b64d64/assets/icon.png",
-      "version": "0.3.0",
-      "updatedAt": "2026-12-12",
-      "commitSha": "491d9f4da7f0015c2b910104ea507492c0b2c9eb"
+      "version": "0.3.1",
+      "updatedAt": "2027-01-02",
+      "commitSha": "202b8af188ef9161b25a44bd11656cf82863765e"
     },
     {
       "id": "dev.maxlec.tieba",
