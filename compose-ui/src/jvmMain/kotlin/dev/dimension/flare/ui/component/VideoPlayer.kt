@@ -46,11 +46,13 @@ import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
 import io.github.kdroidfilter.composemediaplayer.VideoPlayerSurface
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 import org.koin.core.annotation.Single
 import java.awt.AWTEvent
@@ -542,10 +544,15 @@ internal class SurfaceBindingManager() {
                         player.stop()
                         snapshotFlow { !player.hasMedia }.first { it }
                     }
+                    if (requestedBinding != null && player.error != null) {
+                        // ComposeMediaPlayer 0.11.4 on Linux blocks in clearError() waiting for Main.
+                        // Await the reset off the UI thread, then pick the latest requested source.
+                        val failedPlayer = player
+                        withContext(Dispatchers.IO) { failedPlayer.clearError() }
+                    }
                     val source = requestedBinding?.source
                     setNativeSource(source)
                     if (source == null) break
-                    player.clearError()
                     player.openUri(source.url, InitialPlayerState.PAUSE)
                     // Linux keeps hasMedia true during openUri and clears isLoading
                     // on pause. The completed stop above establishes a fresh baseline.
